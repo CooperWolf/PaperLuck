@@ -63,7 +63,7 @@ const permanents = {
 const guide = E.guide
 function fresh() {
   return {
-    version: 3,
+    version: 5,
     s: E.start(),
     stats: { seconds: 0, tabs: 0, total: 0, best: 0, runs: 0 },
     victory: null,
@@ -116,13 +116,45 @@ function decode(raw) {
       } else b.cards = oldTabs / 3
       b.faces = Array.from({ length: 4 }, (_, j) => (j < b.count % 3 ? 'old' : ''))
     })
-    if (!data.s.done && data.s.cash === 30 && !data.s.paid && !E.remaining(data.s)) data.s.cash = E.refills[0]
+    if (!data.s.done && data.s.cash === 30 && !data.s.paid && data.s.boxes[data.s.i].count === 75)
+      data.s.cash = E.refills[0]
     data.version = 3
+  }
+  if (data.version === 3) {
+    // Purchased stock contained exactly three pulls per card on average. Regroup it
+    // without granting or charging for any pulls. New purchases use the theme layout.
+    data.s.boxes.forEach((b, i) => {
+      if (!Number.isInteger(b.count) || b.count < 0 || b.count > b.cards * 3) throw Error()
+      if (!Array.isArray(b.faces) || b.faces.length !== 4) throw Error()
+      if (b.count === b.cards * 3) {
+        b.tabs = E.tabsPerCard[i]
+        b.count = E.capacity(b)
+        return
+      }
+      b.tabs = 3
+      const used = b.count % 3
+      if (b.faces[3] || b.faces.filter(Boolean).length !== used) {
+        const revealed = b.faces.filter(Boolean)
+        b.faces = Array.from({ length: 4 }, (_, j) => (j < used ? revealed[j] || 'old' : ''))
+      }
+    })
+    data.version = 4
+  }
+  if (data.version === 4) {
+    data.s.free ??= E.start().free
+    data.version = 5
   }
   const v = validate(data),
     s = v.s
   if (
-    v.version !== 3 ||
+    s.free.cards !== 1 ||
+    s.free.tabs !== 2 ||
+    ![0, 1, 2].includes(s.free.count) ||
+    s.free.faces.some((face) => face && !/^[0-4]{3}$/.test(face)) ||
+    s.free.faces.filter(Boolean).length !== s.free.count % 2 ||
+    s.free.gross > s.free.count * 5 ||
+    (s.free.active && E.card(s, s.i).used > 0) ||
+    v.version !== 5 ||
     v.volume > 1 ||
     s.i > s.top ||
     s.top > 14 ||
@@ -145,6 +177,7 @@ function decode(raw) {
       (b, i) =>
         !Number.isInteger(b.count) ||
         (!E.packs.includes(b.cards) && b.cards !== 10 + i * 2) ||
+        (b.tabs !== E.tabsPerCard[i] && b.tabs !== 3) ||
         b.count > E.capacity(b) ||
         (i > s.top && b.count !== E.capacity(b)) ||
         b.faces.some((face, j) => face && (j >= E.card(s, i).tabs || !/^(old|[0-4]{3})$/.test(face))) ||
@@ -205,7 +238,6 @@ document
   .forEach((n) => (n.innerHTML = line(n.dataset.line, n.closest('.controls') ? 23 : 19)))
 $('logo').innerHTML =
   `<svg viewBox="0 0 66 56" width="1.35em" height="1.18em"><g transform="rotate(23 35 30)"><rect x="8" y="9" width="48" height="38" rx="6" fill="#edaa54" stroke="#303f2d" stroke-width="3"/></g><path d="M5 7H60V21Q51 27 60 33V47H5V33Q14 27 5 21Z" fill="#f9e9ad" stroke="#284731" stroke-linejoin="round" stroke-width="3.5"/><g transform="translate(15 9)">${icon('clover', 36)}</g></svg>`
-$('pack').innerHTML = icon('box', 53)
 const reduced = matchMedia('(prefers-reduced-motion: reduce)')
 function burst(x, y, n = 18) {
   if (reduced.matches || speed > 4) return
@@ -267,40 +299,65 @@ function sizeChoices(priced = false) {
     )
     .join('')}</div>`
 }
+const currentTheme = () => (s.free.active ? gutter : themes[s.i])
+function freeButton(primary = false) {
+  return btn('free', icon('can', 21) + 'Free card', primary ? 'primary' : 'secondary')
+}
+function gutterReceipt() {
+  const resume = E.remaining(s, s.i) ? s.i : s.boxes.findIndex((b, i) => E.remaining(s, i))
+  const price = E.refill(s, 0, 25)
+  const ready = resume >= 0 || s.cash >= price
+  const back =
+    resume >= 0
+      ? btn('open-' + resume, 'Resume ' + themes[resume], 'primary')
+      : ready
+        ? btn('open-0', 'Lucky Meadow · ' + money(price), 'primary')
+        : btn('boxes', 'Boxes', 'secondary')
+  return `<div class="checkout gutterReceipt">
+   <h3>${icon('coin', 30)} You found ${money(s.free.gross)}</h3>
+   <span>${resume >= 0 ? 'Your other cards are waiting.' : ready ? 'You can afford a box of 25 cards.' : money(price - s.cash) + ' more for Lucky Meadow'}</span>
+   <div class="actions">${freeButton(!ready)}${back}</div>
+ </div>`
+}
 function checkout() {
   const i = s.i,
     b = s.boxes[i],
     cost = E.refill(s, i, offer),
-    scrap = E.scrapValue(s)
+    broke = s.cash < E.refill(s, 0, 25)
   const first = !b.clears
   const result = b.spent
     ? 'Won ' + money(b.gross) + ' · Spent ' + money(b.spent)
     : 'Won since update ' + money(b.gross)
-  const primary = scrap
-    ? btn('recycle', 'Sort scraps +' + money(scrap), 'primary')
-    : btn('open-' + i, (first ? 'Buy box' : 'Buy again') + ' · ' + money(cost), 'primary', s.cash < cost)
+  const primary = btn(
+    'open-' + i,
+    (first ? 'Buy box' : 'Buy again') + ' · ' + money(cost),
+    'primary',
+    s.cash < cost,
+  )
   return `<div class="checkout">
    <h3>${icon(first ? 'box' : 'seal', 32)}${first ? 'Choose your box' : 'Box complete'}</h3>
-   <span>${first ? 'Each card has 2–4 tabs. Peel them all to finish it.' : result}</span>
+   <span>${first ? 'Peel all ' + E.tabsPerCard[i] + ' tabs to finish each card.' : result}</span>
    ${sizeChoices(true)}
-   <div class="actions">${primary}${first && !scrap ? '' : btn('boxes', line('grid', 17) + ' Boxes', 'secondary')}</div>
+   <div class="actions">${broke ? freeButton(true) + btn('boxes', line('grid', 17) + ' Boxes', 'secondary') : primary + freeButton()}</div>
  </div>`
 }
 function makeCard() {
   clearTimeout(queued)
-  const t = themes[s.i],
+  const t = currentTheme(),
     card = $('card')
-  offer = E.packOf(s)
+  offer = s.free.active ? 25 : E.packOf(s)
+  card.classList.toggle('gutter', s.free.active)
+  $('pack').innerHTML = icon(s.free.active ? 'can' : 'box', 53)
   card.style.setProperty('--ink2', t.ink)
-  card.innerHTML = `<div class="frame"><div class="banner">${panorama(s.i)}<h2>${t.name}</h2></div>
-  <div class="match"><span>✦</span> Match 3 to win <span>✦</span></div>
+  card.innerHTML = `<div class="frame"><div class="banner">${s.free.active ? gutterBanner() : panorama(s.i)}<h2>${t.name}</h2></div>
+  <div class="match"><span>✦</span> ${s.free.active ? 2 : E.remaining(s) ? s.boxes[s.i].tabs : E.tabsPerCard[s.i]} tabs per card · Match 3 to win <span>✦</span></div>
   <div class="strips" id="strips"></div>
   <div class="prizes" id="prizes"></div></div>`
   newCard()
 }
 function newCard() {
-  const t = themes[s.i],
-    b = s.boxes[s.i],
+  const t = currentTheme(),
+    b = E.stock(s),
     { tabs } = E.card(s),
     strips = $('strips')
   if (!E.remaining(s)) {
@@ -337,7 +394,7 @@ function percent(chance) {
 }
 function renderPrizes() {
   const odds = E.nextOdds(s),
-    symbols = themes[s.i].symbols
+    symbols = currentTheme().symbols
   const slots = odds
     .map((entries, j) => {
       const miss = j === 5
@@ -350,7 +407,7 @@ function renderPrizes() {
     })
     .join('')
   const b = s.boxes[s.i]
-  const bonus = b.count + 1 === E.capacity(b) ? E.boxBonus(s) : 0
+  const bonus = !s.free.active && b.count + 1 === E.capacity(b) ? E.boxBonus(s) : 0
   html(
     'prizes',
     slots +
@@ -379,7 +436,7 @@ function peek() {
   return { out, state, symbols, clone }
 }
 function paint(el, result) {
-  el.firstChild.innerHTML = result.symbols.map((j) => icon(themes[s.i].symbols[j])).join('<span></span>')
+  el.firstChild.innerHTML = result.symbols.map((j) => icon(currentTheme().symbols[j])).join('<span></span>')
 }
 function shopBuy(k, manual = true) {
   const cost = E.costs[k][s.u[k]]
@@ -404,7 +461,7 @@ function finish(el, result, auto) {
   const { win, gem, complete, bonus, k, m, tag } = out,
     total = win + bonus
   if (!out.cardComplete) {
-    const faces = s.boxes[s.i].faces
+    const faces = E.stock(s).faces
     const pos = el ? Number(el.dataset.index) : faces.indexOf('')
     faces[pos] = result.symbols.join('')
   }
@@ -427,6 +484,7 @@ function finish(el, result, auto) {
   }
   if (s.u.split && save.split) E.autoPay(s, total)
   if (save.guide) guideBuy()
+  if (out.free && out.cardComplete && !el) newCard()
   if (complete) {
     const i = s.i,
       gross = s.boxes[i].gross
@@ -475,7 +533,10 @@ function pull(el, auto = false, first = null) {
     lock = performance.now() + delay / speed
     clearTimeout(queued)
     queued = setTimeout(() => {
-      if (el.isConnected) newCard()
+      if (el.isConnected) {
+        newCard()
+        if (s.free.active) render()
+      }
     }, delay / speed)
   }
   render()
@@ -658,7 +719,10 @@ function special() {
   $('special').title = themes[i].rule
 }
 function render() {
-  special()
+  if (s.free.active) {
+    html('special', '')
+    $('special').title = ''
+  } else special()
   renderPrizes()
   put('cash', compact(s.cash))
   $('cash').title = money(s.cash)
@@ -678,6 +742,32 @@ function render() {
       : icon('seal', 28) + 'Paid off',
   )
   put('pay', next ? 'Pay debt' : save.endless ? 'Endless mode' : 'Final goal')
+  if (s.free.active) renderSingle()
+  else renderBox(next)
+  renderTools()
+}
+function renderSingle() {
+  const left = E.remaining(s)
+  html('number', 'Free card')
+  html('remaining', left ? 'Single · ' + (2 - s.free.count) + ' of 2 tabs left' : 'Single · Finished')
+  if (!left && $('checkoutBody')) html('checkoutBody', gutterReceipt())
+  html(
+    'boxLevel',
+    btn('odds', line('info', 18) + ' Card odds', 'levelLink') +
+      '<span>Guaranteed <b>$1–$10</b> per card</span>',
+  )
+  html(
+    'hint',
+    left
+      ? s.u.press && save.press
+        ? 'Auto-peeling this single card'
+        : s.u.tap
+          ? 'Tap both tabs to reveal your finds'
+          : 'Drag each tab to the right ' + line('arrow', 20)
+      : 'One card at a time · No box required',
+  )
+}
+function renderBox(next) {
   html('number', `Box ${String(s.i + 1).padStart(2, 0)} <small>/ 15</small>`)
   const left = E.remaining(s),
     b = s.boxes[s.i]
@@ -709,15 +799,16 @@ function render() {
   if (!left) {
     // The price and recovery option can change from payments or Wholesale.
     html('checkoutBody', checkout())
-    hint = E.scrapValue(s)
-      ? 'Sort scraps to afford a ' + money(E.refill(s, 0, 25)) + ' starter box.'
-      : s.cash < E.refill(s, s.i, offer)
-        ? s.cash >= E.refill(s, s.i, 25)
-          ? 'Choose a smaller box or save up for this size'
-          : btn('boxes', 'Choose a cheaper box or resume one →')
-        : s.boxes[s.i].clears
-          ? 'Choose a size to restock ' + themes[s.i].name
-          : 'Buy your first box, then drag the tabs to play'
+    hint =
+      s.cash < E.refill(s, 0, 25)
+        ? 'Try a free card · Win $1–$10 per card'
+        : s.cash < E.refill(s, s.i, offer)
+          ? s.cash >= E.refill(s, s.i, 25)
+            ? 'Choose a smaller box or save up for this size'
+            : btn('boxes', 'Choose a cheaper box or resume one →')
+          : s.boxes[s.i].clears
+            ? 'Choose a size to restock ' + themes[s.i].name
+            : 'Buy your first box, then drag the tabs to play'
     if (s.top < 14 && s.cash >= E.price(s, s.top + 1))
       hint = btn('boxes', 'New box available! ' + themes[s.top + 1].name + ' →')
   }
@@ -741,6 +832,8 @@ function render() {
           (E.refill(s, s.i, offer) / offer).toLocaleString('en-US', { style: 'currency', currency: 'USD' }) +
           '</b> per card</span>'),
   )
+}
+function renderTools() {
   html(
     'tools',
     ['press', 'order', 'split']
@@ -795,6 +888,14 @@ function boxes(keepPosition = false) {
     (midCard
       ? '<p class="lowCash">Finish your current card before switching boxes.</p>'
       : '<p>Choose a size for new purchases. Each theme has a one-time unlock fee. Resume unfinished boxes for free.</p>') +
+      (midCard || (s.free.active && E.remaining(s))
+        ? ''
+        : btn(
+            'free',
+            icon('can', 30) +
+              '<span class="copy"><span class="title">Free card</span><span class="desc">Gutter Luck · One card · 2 tabs</span></span><span class="price ready">$0</span>',
+            'row freeOffer',
+          )) +
       '<div class="shopChoices">' +
       sizeChoices() +
       stat('Cash', money(s.cash)) +
@@ -804,26 +905,45 @@ function boxes(keepPosition = false) {
           const locked = i > s.top + 1,
             left = E.remaining(s, i),
             cost = E.price(s, i, offer)
-          const current = i === s.i && left
+          const current = !s.free.active && i === s.i && left
           const action = locked ? line('lock', 16) : current ? 'Playing' : left ? 'Resume' : money(cost)
           const info = left
             ? left + ' / ' + s.boxes[i].cards + ' cards left'
             : (i > s.top ? 'Unlock + ' : 'Lv. ' + s.boxes[i].level + ' · ') + offer + ' cards'
+          const tabs = left ? s.boxes[i].tabs : E.tabsPerCard[i]
           const disabled = locked || current || midCard || cost > s.cash
           return btn(
             'open-' + i,
-            `<span class="tile" style="background:${t.light}">${icon(t.symbols[0], 32)}</span><span class="copy"><span class="title">${i + 1}. ${t.name}</span><span class="desc">${info}</span></span><span class="price ${!disabled ? 'ready' : ''}">${action}</span>`,
+            `<span class="tile" style="background:${t.light}">${icon(t.symbols[0], 32)}</span><span class="copy"><span class="title">${i + 1}. ${t.name}</span><span class="desc">${info} · ${tabs} tabs/card</span></span><span class="price ${!disabled ? 'ready' : ''}">${action}</span>`,
             'row boxRow',
             disabled,
           )
         })
-        .join('') +
-      (E.scrapValue(s) ? btn('recycle', 'Sort scraps +' + money(E.scrapValue(s)), 'primary') : ''),
+        .join(''),
   )
   if (keepPosition) $('content').scrollTop = scroll
   else if (s.i > 3) $('content').scrollTop = (s.i - 1) * $('content').querySelector('.row').offsetHeight
 }
 function odds() {
+  if (s.free.active) {
+    modal(
+      gutter.name,
+      '<p>' +
+        gutter.rule +
+        '</p>' +
+        E.nextOdds(s)
+          .map(([entry], k) =>
+            stat(
+              k === 5 ? 'No win' : icon(gutter.symbols[k], 30) + money(entry.amount),
+              percent(entry.chance),
+            ),
+          )
+          .join('') +
+        stat('Gem drop', s.dry >= 739 ? '100%' : (E.drop(s) * 100).toFixed(3) + '%') +
+        btn('close', 'Back to card', 'primary'),
+    )
+    return
+  }
   const size = E.remaining(s) ? E.packOf(s) : offer
   const t = themes[s.i],
     b = s.boxes[s.i]
@@ -920,7 +1040,7 @@ function paymentEstimate() {
   }
   const preview = { cash: s.cash, paid: s.paid, rt: s.rt, earned: s.earned }
   E.pay(preview, x)
-  const reserve = E.remaining(s) ? E.refill(s) : E.refill(s, s.i, offer)
+  const reserve = s.free.active ? E.refill(s, 0, 25) : E.remaining(s) ? E.refill(s) : E.refill(s, s.i, offer)
   $('estimate').innerHTML =
     stat('Cash after payment', money(preview.cash)) +
     stat('Run tokens earned', '+' + (preview.rt - s.rt)) +
@@ -932,7 +1052,7 @@ function paymentEstimate() {
 function goal() {
   modal(
     'How to win',
-    `<p>You owe ${money(E.debt)}. Peel tabs, match three symbols on a strip, and use your cash to open better boxes. Each box contains 25, 50 or 100 cards. Peel all 2–4 tabs on a card before moving on. Larger sizes save 5% or 10% on cards. Box runner repeats your size or unlocks the next theme with 25 cards. Spend run tokens on a box’s level to improve its odds. If you run out of tabs and cash, sort scraps for starter money.</p>
+    `<p>You owe ${money(E.debt)}. Peel tabs, match three symbols on a strip, and use your cash to open better boxes. Each box contains 25, 50 or 100 cards. Every card in a box has the same number of tabs. Finish all of them before moving on. Larger sizes save 5% or 10% on cards. Box runner repeats your size or unlocks the next theme with 25 cards. Spend run tokens on a box’s level to improve its odds. Short on cash? Pick up a free Gutter Luck card in Boxes. Peel both tabs to earn $1–$10, then take another or buy a box.</p>
  <p>Pay down debt to earn run tokens. Your first tokens can buy an auto-peeler. Turn on auto-upgrades under the ticket to let it shop for you.</p>
  <p>When progress slows, rebirth to bank rare gems and spend skill points in Forever. Aim for 10 gems on your first run.</p>
  ${stat('Box 15 cleared', s.boxes[14].clears ? 'Yes' : 'No')}${stat('Debt paid', money(s.paid))}${btn('close', 'Back to the desk', 'primary')}`,
@@ -1055,12 +1175,12 @@ function command(id) {
         odds()
       }
       break
-    case 'recycle':
-      if (E.recycle(s)) {
-        audio.fx('pay')
-        offer = 25
-        if (dialog.open) boxes()
-        else if (!E.scrapValue(s) && s.i !== 0) boxes()
+    case 'free':
+      if (E.takeFree(s)) {
+        dialog.close()
+        makeCard()
+        autoClock = 0
+        audio.fx('buy')
       }
       break
     case 'size':
@@ -1070,6 +1190,8 @@ function command(id) {
       }
       break
     case 'open': {
+      // The single-ticket receipt always offers the smallest starter box.
+      if (s.free.active && !dialog.open) offer = 25
       const cost = E.price(s, +key, offer)
       if (E.open(s, +key, offer)) {
         dialog.close()
@@ -1185,8 +1307,9 @@ function command(id) {
       dialog.close()
       break
     case 'finish':
+      s.free.active = false
       s.top = s.i = 14
-      Object.assign(s.boxes[14], { count: 0, cards: 25, faces: ['', '', '', ''] })
+      Object.assign(s.boxes[14], { count: 0, cards: 25, tabs: E.tabsPerCard[14], faces: ['', '', '', ''] })
       dialog.close()
       makeCard()
       break

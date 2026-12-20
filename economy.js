@@ -20,32 +20,22 @@ const Economy = (() => {
   const debt = 4e9
   const prices = [
     0, 230, 800, 3500, 18000, 220000, 650000, 2100000, 12500000, 36000000, 95000000, 380000000, 950000000,
-    2250000000, 4300000000,
+    2500000000, 5100000000,
   ]
   const packs = [25, 50, 100]
   const savings = { 25: 0, 50: 5, 100: 10 }
-  // Each group of five cards has 15 tabs. Rotate the layout between groups.
-  const layouts = [
-    [3, 2, 4, 3, 3],
-    [3, 4, 2, 4, 2],
-    [2, 3, 4, 2, 4],
-    [4, 3, 2, 3, 3],
-  ]
-  const capacity = (b) => b.cards * 3
-  function card(s, i = s.i) {
-    const b = s.boxes[i]
-    // Partially played boxes from versions 1 and 2 retain their original three-tab cards.
-    if (!packs.includes(b.cards)) return { index: Math.floor(b.count / 3), tabs: 3, used: b.count % 3 }
-    const group = Math.floor(b.count / 15)
-    const layout = layouts[(i + group) % layouts.length]
-    let used = b.count % 15,
-      j = 0
-    while (used >= layout[j]) used -= layout[j++]
-    return { index: group * 5 + j, tabs: layout[j], used }
+  // All cards in a theme share the same layout, regardless of the pack size.
+  const tabsPerCard = [3, 2, 2, 4, 3, 4, 3, 2, 4, 3, 4, 3, 4, 4, 4]
+  const capacity = (b) => b.cards * b.tabs
+  // With no index, use the card on the desk. Explicit indices always refer to paid stock.
+  const stock = (s, i) => (i === undefined && s.free.active ? s.free : s.boxes[i ?? s.i])
+  function card(s, i) {
+    const { count, tabs } = stock(s, i)
+    return { index: Math.floor(count / tabs), tabs, used: count % tabs }
   }
   // Replacement prices per 25 cards. A new theme also has a one-time unlock fee.
   const refills = [
-    80, 190, 270, 470, 830, 1190, 2730, 7710, 11540, 85710, 179170, 1406250, 2647060, 10416670, 22368420,
+    80, 130, 180, 630, 830, 1590, 2730, 5140, 15390, 85710, 238890, 1406250, 3529410, 13888890, 29824560,
   ]
   const maxLevel = 5
   const costs = {
@@ -101,9 +91,11 @@ const Economy = (() => {
       dry: 0,
       streak: 0,
       miss: 0,
-      boxes: rows.map(() => ({
+      free: { active: false, cards: 1, tabs: 2, count: 0, gross: 0, faces: ['', ''] },
+      boxes: tabsPerCard.map((tabs) => ({
         cards: 25,
-        count: 75,
+        tabs,
+        count: 25 * tabs,
         faces: ['', '', '', ''],
         wins: 0,
         misses: 0,
@@ -121,7 +113,7 @@ const Economy = (() => {
   const packOf = (s, i = s.i) => (packs.includes(s.boxes[i].cards) ? s.boxes[i].cards : 25)
   const refill = (s, i = s.i, n = packOf(s, i)) =>
     Math.round((discounted(s, refills[i]) * (n / 25) * (100 - savings[n])) / 100)
-  const remaining = (s, i = s.i) => s.boxes[i].cards - card(s, i).index
+  const remaining = (s, i) => stock(s, i).cards - card(s, i).index
   function price(s, i, n = packOf(s, i)) {
     if (!packs.includes(n)) return Infinity
     if (remaining(s, i)) return 0
@@ -130,7 +122,7 @@ const Economy = (() => {
   }
   const levelCost = (s, i = s.i) => (s.boxes[i].level < maxLevel ? s.boxes[i].level : 0)
   function levelUp(s, i = s.i) {
-    if (!Number.isInteger(i) || i < 0 || i > s.top) return false
+    if (s.free.active || !Number.isInteger(i) || i < 0 || i > s.top) return false
     const cost = levelCost(s, i)
     if (!cost || s.rt < cost) return false
     s.rt -= cost
@@ -147,17 +139,40 @@ const Economy = (() => {
   function matchChance(s, i = s.i) {
     return rows[i][2].reduce((sum, _, k) => sum + weight(s, i, k), 0) / 10
   }
-  // Only available when there are no tabs in stock and no affordable boxes.
-  function scrapValue(s) {
-    if (s.cash >= refill(s, 0, 25) || s.boxes.some((_, i) => remaining(s, i) > 0)) return 0
-    return Math.min(5, refill(s, 0, 25) - s.cash)
+  // A single hand-claimed ticket, separate from all paid theme stock and upgrades.
+  function takeFree(s) {
+    if (card(s).used || (s.free.active && remaining(s))) return false
+    Object.assign(s.free, { active: true, count: 0, gross: 0, faces: ['', ''] })
+    return true
   }
-  function recycle(s) {
-    const earned = scrapValue(s)
-    s.cash += earned
-    return earned
+  function freeOdds(s) {
+    // A miss on tab one transfers the second tab's miss chance to the $1 prize.
+    const guaranteed = s.free.count === 1 && !s.free.gross
+    return [guaranteed ? 67 : 40, 20, 8, 4, 1, guaranteed ? 0 : 27].map((weight, k) => [
+      { amount: k === 5 ? 0 : k + 1, chance: weight / 100 },
+    ])
   }
-  const drop = (s) => 0.001 + 0.00005 * s.i + 0.00009 * s.u.gem + 0.00007 * s.f.magnet
+  function drawFree(s, rng) {
+    let ticket = Math.floor(rng() * 100)
+    const [{ amount: win }] = freeOdds(s).find(([entry]) => (ticket -= Math.round(entry.chance * 100)) < 0)
+    const cardComplete = ++s.free.count === s.free.tabs
+    if (cardComplete) s.free.faces.fill('')
+    s.free.gross += win
+    s.cash += win
+    s.done++
+    return {
+      k: win - 1,
+      win,
+      bonus: 0,
+      gem: rollGem(s, rng),
+      cardComplete,
+      complete: false,
+      free: true,
+      m: 1,
+      tag: '',
+    }
+  }
+  const drop = (s) => 0.001 + 0.00005 * (s.free.active ? 0 : s.i) + 0.00009 * s.u.gem + 0.00007 * s.f.magnet
   function pay(s, x) {
     if (!(x > 0)) return 0
     x = Math.min(Math.floor(x), debt - s.paid, s.cash)
@@ -170,6 +185,7 @@ const Economy = (() => {
     return x
   }
   function autoPay(s, total) {
+    if (s.free.active) return 0
     const final = s.top === 14
     // Once the last box is cleared, the final payment can use the reserve.
     const reserve = final && s.boxes[14].clears && s.cash >= debt - s.paid ? 0 : refill(s)
@@ -178,22 +194,30 @@ const Economy = (() => {
   }
   function open(s, i, n) {
     if (!Number.isInteger(i) || i < 0 || i >= rows.length || i > s.top + 1) return false
-    if (s.i !== i && card(s).used) return false
+    if ((s.free.active || s.i !== i) && card(s).used) return false
     n = n ?? packOf(s, i)
     if (!packs.includes(n)) return false
     const cost = price(s, i, n)
     if (s.cash < cost) return false
     if (cost) {
       s.cash -= cost
-      Object.assign(s.boxes[i], { cards: n, count: 0, spent: cost, gross: 0, faces: ['', '', '', ''] })
+      Object.assign(s.boxes[i], {
+        cards: n,
+        tabs: tabsPerCard[i],
+        count: 0,
+        spent: cost,
+        gross: 0,
+        faces: ['', '', '', ''],
+      })
       s.top = Math.max(i, s.top)
     }
     if (s.i !== i) s.streak = s.miss = 0
+    s.free.active = false
     s.i = i
     return true
   }
   function restock(s) {
-    if (remaining(s)) return false
+    if (s.free.active || remaining(s)) return false
     if (s.i === s.top && open(s, s.i + 1)) return true
     return open(s, s.i)
   }
@@ -294,6 +318,7 @@ const Economy = (() => {
     return Math.round(capacity(s.boxes[s.i]) * 0.18 * s.u.bonus * multiplier(s))
   }
   function nextOdds(s) {
+    if (s.free.active) return freeOdds(s)
     // At checkout, quote the first strip of a replacement, not the spent box.
     const i = s.i
     if (!remaining(s)) {
@@ -315,8 +340,17 @@ const Economy = (() => {
       return [...table].sort(([a], [b]) => a - b).map(([amount, chance]) => ({ amount, chance }))
     })
   }
+  function rollGem(s, rng) {
+    const gem = rng() < drop(s) || ++s.dry >= 740
+    if (gem) {
+      s.gems++
+      s.dry = 0
+    }
+    return gem
+  }
   function draw(s, rng = Math.random) {
     if (!remaining(s)) return null
+    if (s.free.active) return drawFree(s, rng)
     const { i } = s,
       b = s.boxes[i],
       current = card(s)
@@ -347,11 +381,7 @@ const Economy = (() => {
     const complete = ++b.count === capacity(b)
     if (complete) b.clears++
     const bonus = complete ? boxBonus(s) : 0
-    let gem = rng() < drop(s) || ++s.dry >= 740
-    if (gem) {
-      s.gems++
-      s.dry = 0
-    }
+    const gem = rollGem(s, rng)
     b.gross += win + bonus
     s.cash += win + bonus
     s.done++
@@ -369,14 +399,15 @@ const Economy = (() => {
     levelCost,
     levelUp,
     maxLevel,
-    scrapValue,
-    recycle,
+    stock,
+    takeFree,
     autoPay,
     restock,
     packs,
     savings,
     packOf,
     capacity,
+    tabsPerCard,
     card,
     nextOdds,
     boxBonus,

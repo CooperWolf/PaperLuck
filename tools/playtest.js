@@ -88,20 +88,26 @@ const fs = require('node:fs')
     await page.locator('.strip:not(.revealed)').first().click()
     assert.equal(await get('save.stats.tabs'), 3)
     assert.match(await page.innerText('#remaining'), /24 \/ 25 cards left/)
-    await page.waitForSelector('.strips[data-tabs="2"] .revealed')
+    await page.waitForFunction(() => save.stats.tabs === 4)
     await go('toggle-press')
     if (await get('E.card(s).used')) await page.locator('.strip:not(.revealed)').first().click()
-    await page.waitForSelector('.strips[data-tabs="4"] .strip')
-    await shot('four')
-    assert.equal(await get('save.stats.tabs'), 5)
+    await page.waitForSelector('.strips[data-tabs="3"] .strip:not(.revealed)')
+    assert.equal(await page.locator('.strip').count(), 3)
+    assert.equal(await get('save.stats.tabs'), 6)
     await page.keyboard.press('Control+Shift+KeyD')
     await go('cash')
     await go('boxes')
     await page.click('#content [data-go="size-50"]')
     await shot('shop')
+    assert.match(await page.innerText('#content [data-go="open-1"]'), /2 tabs\/card/)
     await go('open-1')
     assert.equal(await get('s.boxes[1].cards'), 50)
-    assert.equal(await get('s.boxes[1].spent'), 401)
+    assert.equal(await get('s.boxes[1].spent'), 347)
+    assert.equal(await page.locator('.strip').count(), 2)
+    await page.locator('.strip').first().click()
+    await page.waitForSelector('.strips[data-tabs="2"] .strip:not(.revealed)')
+    assert.equal(await page.locator('.strip').count(), 2)
+    assert.equal(await get('E.remaining(s)'), 49)
     assert.equal(await get('s.i'), 1)
     await go('pay')
     await page.locator('#content .primary').click()
@@ -170,9 +176,38 @@ const fs = require('node:fs')
     await go('pay')
     await go('preset-' + (await get('s.cash')))
     await go('amount')
-    for (let i = 0; i < 16; i++) await go('recycle')
-    await go('open-0')
+    assert.match(await page.innerText('#hint'), /free card/)
+    await get('save.press=false;s.u.tray=0;save.seed=1200')
+    await go('boxes')
+    await page.click('#content [data-go="free"]')
     assert.equal(await get('s.cash'), 0)
+    assert.equal(await page.locator('.packSizes:visible').count(), 0)
+    assert.equal(await page.locator('.strip').count(), 2)
+    await shot('gutter')
+    await page.locator('.strip').last().click()
+    assert.equal(await get('s.free.count'), 1)
+    await page.reload()
+    assert.equal(await page.locator('.strip.revealed').count(), 1)
+    assert.match(await page.innerText('#card'), /Gutter Luck/)
+    await go('boxes')
+    assert.ok(await page.isDisabled('#content [data-go="open-0"]'))
+    await go('close')
+    await page.locator('.strip:not(.revealed)').click()
+    await page.waitForSelector('.gutterReceipt')
+    assert.ok(await get('s.cash>=1&&s.cash<=10'))
+    assert.equal(await get('s.boxes[0].count'), 75)
+    await go('free')
+    await get('s.cash=79;s.u.tray=1;s.u.order=1;s.u.split=1;render()')
+    await page.locator('.strip').first().click()
+    await page.waitForSelector('.gutterReceipt')
+    assert.ok(await get('s.cash>=80 && s.free.active'))
+    assert.ok(await page.isEnabled('#card [data-go="open-0"]'))
+    const beforeBox = await get('s.cash')
+    await go('open-0')
+    assert.equal(await get('s.cash'), beforeBox - 80)
+    assert.equal(await get('E.remaining(s)'), 25)
+    assert.equal(await page.locator('.gutter').count(), 0)
+    console.log('PASS free single, partial reload, second ticket and purchase of paid stock')
     // The receipt must use the finished box total even after a same-tier purchase.
     await page.evaluate(() => {
       restore(fresh())
@@ -204,7 +239,7 @@ const fs = require('node:fs')
       const migrated = decode(JSON.stringify(old))
       return [migrated.version, migrated.s.cash, E.remaining(migrated.s), E.remaining(migrated.s, 1)]
     })
-    assert.deepEqual(legacy, [3, 109, 7, 0])
+    assert.deepEqual(legacy, [5, 109, 7, 0])
     assert.deepEqual(
       await page.evaluate(() => {
         const old = fresh()
@@ -215,7 +250,27 @@ const fs = require('node:fs')
       }),
       [7, 1, 2],
     )
-    console.log('PASS custom payments, upgrades, depletion, rescue, v1 and v2 migration')
+    await page.evaluate(() => {
+      const old = fresh()
+      old.version = 3
+      old.s.i = old.s.top = 1
+      old.s.boxes.forEach((b) => {
+        delete b.tabs
+        b.count = 75
+      })
+      Object.assign(old.s.boxes[1], { count: 4, faces: ['', '', '', '222'] })
+      restore(decode(JSON.stringify(old)))
+    })
+    assert.equal(await get('E.capacity(s.boxes[1])-s.boxes[1].count'), 71)
+    assert.equal(await page.locator('.strip.revealed.win').count(), 1)
+    await page.reload()
+    assert.equal(await get('E.card(s).tabs'), 3)
+    assert.equal(await get('s.boxes[1].faces[0]'), '222')
+    assert.equal(
+      await get('s.boxes[1].count=75;s.boxes[1].faces.fill("");s.cash=130;E.open(s,1);E.card(s).tabs'),
+      2,
+    )
+    console.log('PASS custom payments, upgrades, depletion, rescue and save migration from versions 1–3')
     const campaigns = await page.evaluate(() => {
       restore(fresh())
       save.seed = 217
@@ -236,7 +291,14 @@ const fs = require('node:fs')
             guideBuy()
           }
           if (!E.remaining(s) && !save.victory) {
-            while (E.recycle(s)) save.stats.seconds++
+            while (s.cash < E.refill(s, 0, 25)) {
+              E.takeFree(s)
+              save.stats.seconds++
+              while (E.remaining(s)) {
+                save.stats.seconds += 1 / Math.max(0.55, E.rate(s))
+                finish(null, peek(), true)
+              }
+            }
             if (!E.restock(s)) for (let i = s.top; i >= 0; i--) if (E.open(s, i)) break
           }
           if (nextMark() && s.bank + s.gems >= nextMark()) break

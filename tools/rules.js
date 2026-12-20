@@ -65,13 +65,51 @@ for (let i = 0; i < 15; i++) {
   assert.equal(E.open(s, i), false)
   assert.equal(E.restock(s), false)
   assert.equal(E.remaining(s), 0)
-  while (E.recycle(s)) {}
+  const stock = structuredClone(s.boxes)
+  for (let j = 0; j < 80; j++) {
+    assert.ok(E.takeFree(s))
+    assert.equal(E.remaining(s), 1)
+    assert.equal(E.takeFree(s), false)
+    assert.equal(E.draw(s, miss).win, 0)
+    assert.equal(E.open(s, 0), false)
+    assert.equal(E.takeFree(s), false)
+    assert.equal(E.nextOdds(s)[5][0].chance, 0)
+    const second = E.draw(s, won)
+    assert.equal(second.win, 1)
+    assert.equal(second.complete, false)
+    assert.equal(second.bonus, 0)
+    assert.equal(E.restock(s), false)
+    assert.equal(E.draw(s, won), null)
+  }
+  assert.deepEqual(s.boxes, stock)
   assert.equal(s.cash, E.refill(s, 0))
-  assert.ok(E.open(s, 0))
+  assert.ok(E.open(s, 0, 25))
   assert.equal(s.cash, 0)
-  assert.equal(E.recycle(s), 0)
+  assert.equal(s.free.active, false)
   assert.ok(E.draw(s, won).win > 0)
+  assert.equal(E.takeFree(s), false)
 }
+s = start(14)
+s.bank = 50
+s.u.value = 5
+s.u.bonus = 3
+s.u.combo = 2
+s.streak = 6
+s.cash = 100
+assert.ok(E.takeFree(s))
+assert.deepEqual(
+  E.nextOdds(s).map((a) => a[0].chance),
+  [0.4, 0.2, 0.08, 0.04, 0.01, 0.27],
+)
+for (let i = 0; i < 2; i++) assert.equal(pull(s, 0.725).win, 5)
+assert.equal(s.free.gross, 10)
+assert.equal(E.autoPay(s, 10), 0)
+assert.equal(s.cash, 110)
+assert.equal(s.streak, 6)
+assert.equal(s.boxes[14].clears, 0)
+assert.ok(E.open(s, 14))
+assert.equal(E.remaining(s), 25)
+console.log('PASS free singles, fixed prizes, guaranteed recovery from zero and paid inventory isolation')
 s = E.start()
 assert.equal(E.draw(s), null)
 assert.ok(E.open(s, 0))
@@ -156,6 +194,7 @@ s = start(0)
 s.u.pity = 1
 for (let j = 0; j < 4; j++) assert.equal(E.draw(s, miss).win, 0)
 assert.ok(E.draw(s, miss).win > 0)
+E.draw(s, miss)
 assert.equal(E.open(s, 1), false)
 s.cash = E.price(s, 1)
 assert.equal(E.open(s, 1), true)
@@ -198,6 +237,7 @@ function random() {
   seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0
   return seed / 4294967296
 }
+assert.deepEqual([...new Set(E.tabsPerCard)].sort(), [2, 3, 4])
 for (let i = 0; i < 15; i++)
   for (const n of E.packs) {
     s = E.start()
@@ -212,11 +252,12 @@ for (let i = 0; i < 15; i++)
     assert.equal(E.open(s, i, 27), false)
     assert.ok(E.open(s, i, n))
     assert.equal(s.cash, 0)
-    const counts = new Set()
+    const pullCount = n * E.tabsPerCard[i]
+    assert.equal(E.capacity(s.boxes[i]), pullCount)
     let left = n
-    for (let j = 0; j < n * 3; j++) {
+    for (let j = 0; j < pullCount; j++) {
       const { used, tabs } = E.card(s)
-      counts.add(tabs)
+      assert.equal(tabs, E.tabsPerCard[i])
       const odds = E.nextOdds(s)
       approx(
         odds.flat().reduce((tot, a) => tot + a.chance, 0),
@@ -231,12 +272,12 @@ for (let i = 0; i < 15; i++)
       assert.equal(out.complete, left === 0)
       assert.equal(out.bonus, left === 0 ? E.boxBonus(s) : 0)
     }
-    assert.deepEqual([...counts].sort(), [2, 3, 4])
     assert.equal(left, 0)
     s.top = 14 // Runner should repeat the chosen size when there is no new theme to unlock.
     s.cash = E.refill(s)
     assert.ok(E.restock(s))
     assert.equal(E.remaining(s), n)
+    assert.equal(E.card(s).tabs, E.tabsPerCard[i])
     assert.equal(s.cash, 0)
   }
 console.log('PASS card completion, discounts, repeat purchases and next-tab probabilities for all 45 boxes')

@@ -86,7 +86,14 @@ function sim(log, style) {
       if (complete) {
         const before = s.i
         if (!refill(s, style.size)) {
-          while (E.recycle(s)) t += 1
+          while (s.cash < E.refill(s, 0, 25)) {
+            E.takeFree(s)
+            t += 1
+            while (E.remaining(s)) {
+              E.draw(s, rng)
+              t += style.pause + 1 / Math.max(style.min, E.rate(s))
+            }
+          }
           for (let i = s.top; i >= 0; i--) if (E.open(s, i, 25)) break
         }
         if (s.i > before) {
@@ -140,3 +147,22 @@ for (const size of [25, 50, 100])
     if (a.some(([minutes]) => minutes >= 99999)) throw Error('Unfinished campaign')
     console.log('RESULT', JSON.stringify(style), a[5], a[25], a[44])
   }
+
+// Independently sample the free-card recovery path from zero cash.
+seed = 19
+const recovery = Array.from({ length: 10000 }, () => {
+  const s = E.start()
+  s.cash = 0
+  let count = 0
+  while (s.cash < E.refill(s, 0, 25)) {
+    if (!E.takeFree(s) || ++count > 80) throw Error('Unable to recover starter cost')
+    while (E.remaining(s)) E.draw(s, rng)
+  }
+  return count
+}).sort((a, b) => a - b)
+console.log(
+  'Free singles from $0 to starter price (p10, median, p90)',
+  recovery[1000],
+  recovery[5000],
+  recovery[8999],
+)

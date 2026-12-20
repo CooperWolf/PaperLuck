@@ -291,3 +291,46 @@ function panorama(i) {
  ${repeat(14, (j) => group(j < 7 ? j * 18 : 600 - (j - 7) * 19, 89 + ((j * 43) % 27), 0.26 + (j % 3) * 0.09, icon(is('farm') ? (j % 2 ? 'flower' : 'clover') : themes[i].symbols[j % 2], 48)))}
  </svg>`
 }
+
+// Gutter Luck is a loose, discarded ticket. It never occupies a campaign tier.
+const gutter = {
+  name: 'Gutter Luck',
+  ink: '#594433',
+  symbols: ['bones', 'can', 'peel', 'cap', 'coin'],
+  rule: 'One free card at a time. Each tab pays up to $5. If the first tab misses, the second always pays. These small prizes stay the same across runs. Auto-pay and Box runner leave this card alone.',
+}
+Object.assign(art, {
+  bones: `<g transform="rotate(-25 24 24)"><path fill="none" stroke-width="5" d="M12 24h24m-17-9v18m7-18v18"/><path fill="none" stroke="#fff3ce" stroke-width="2.6" d="M12 24h24m-17-9v18m7-18v18"/><path fill="#fff3ce" d="M13 24 3 16v16Zm19-11q18 10 9 17l-9 5Z"/><circle cx="37" cy="22" r="1.5"/></g>`,
+  can: `<g transform="rotate(17 24 24)"><path fill="#b3b8a9" d="M11 9h25l1 8-5 5 5 5v12q-13 7-26 0V28l4-6-4-4Z"/><path fill="#bb5f42" d="M11 15h26v2l-5 5 5 5v7H11v-6l4-6-4-4Z"/><ellipse cx="24" cy="9" rx="13" ry="4.8" fill="#ecdfc5"/><path d="M17 9h8m-5 10 7 8-6 2" fill="none"/></g>`,
+  peel: `<path fill="#eab63d" d="M20 4h7l-1 14q8 11 19 6-1 11-17 7L19 45l-3-14Q6 38 2 28q12 1 19-11Z"/><path fill="#ffdc7a" d="M22 17q1 11-6 14l3 14 9-14-3-13"/><path d="m19 6 9-1m-9 38 1-3M3 28l3 2m36-4 3-2" stroke-width="4"/>`,
+  cap: `<path fill="#6e9d9a" d="m24 2 5 4 7-1 2 7 6 3-1 7 3 5-6 5-1 7-7 1-5 6-6-3-7 1-3-7-6-3 1-7-4-5 5-6 1-7 7-1Z"/><circle cx="24" cy="24" r="14" fill="#ede2bd"/><path fill="#b55242" d="m26 12 1 9 9 3-9 2-4 9-1-9-9-3 9-2Z"/>`,
+})
+function gutterBanner() {
+  return `<svg class="panorama" aria-hidden="true" viewBox="0 0 520 120" preserveAspectRatio="none">
+    <rect width="520" height="120" fill="#c4a674"/>
+    <path fill="#eed3a1" d="M0 2 75 6 163 1 225 6 301 1 445 6 520 2V91L448 83 371 95 313 87 121 94 38 87 0 93Z"/>
+    <g stroke="#784822" fill="none" opacity=".4">
+      <circle cx="467" cy="40" r="49" stroke-width="6" stroke-dasharray="94 7 60 14 85 3"/>
+      <circle cx="469" cy="39" r="45" stroke-width="2"/>
+      <path d="m413 79 29-5m-33 1 38-5m-36 2 16 5m49-52 22 21-27 3 24-25" stroke-width="3"/>
+    </g>
+    <path fill="#794e2d" opacity=".45" d="M439 8c24 16 35-8 52 10s-33 29-42 14-18 0-10-24ZM8 23Q30-2 66 15L28 32Z"/>
+    <path fill="#594433" d="M0 76 33 88 85 79 102 88 174 86 185 94 257 91 267 84 288 89 335 84 342 90 453 83 469 88 520 76V120H0Z"/>
+    <g stroke="#352f24" stroke-width="3" stroke-linejoin="round">
+      <path fill="#837463" d="M19 40 13 9Q23 4 40 21 53 16 68 21 83 6 95 11L87 40Q101 52 102 67L94 64Q92 83 55 87 21 86 13 65L6 69Q8 50 19 40Z"/>
+      <path fill="#463e37" d="m24 29-4-13 13 8m41 1 13-8-3 13"/>
+      <path fill="#eed9b2" d="M53 55Q23 22 14 60L29 76Q57 94 84 74L95 58Q82 23 53 55Z" stroke="none"/>
+      <path fill="#38352f" d="M51 58 22 69 14 57Q27 32 51 58Zm5 0 28 11 10-12Q80 31 56 58Z"/>
+      <path fill="#29251f" d="M46 62Q54 58 62 62L54 69Z"/>
+      <path d="M54 69q-7 7-10 0m10 0q7 7 10 0" fill="none" stroke-width="2"/>
+      <path fill="#82918a" d="M0 81h111l-6 36H6Z"/><rect x="1" y="78" width="110" height="10" rx="3" fill="#b3baab"/>
+      <path d="M18 87q-4-18 13-16 14 0 11 16Zm50 0q-3-18 12-16 15 0 12 16Z" fill="#776d5d"/>
+      <path d="M25 87v-7m8 7-1-7m44 7v-7m8 7v-7" stroke-width="2"/>
+    </g>
+    <g fill="#fff1d1"><circle cx="34" cy="54" r="3.4"/><circle cx="72" cy="54" r="3.4"/></g>
+    <g transform="rotate(13 470 74)" fill="#a8492c" opacity=".9">
+      <rect x="431" y="55" width="81" height="35" rx="3" stroke="#a8492c" stroke-width="3" fill="none"/>
+      <text x="471" y="81" font-size="25" text-anchor="middle" font-family="monospace" font-weight="bold" letter-spacing="2">FREE</text>
+    </g>
+  </svg>`
+}
