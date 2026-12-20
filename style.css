@@ -1189,7 +1189,7 @@ dialog::backdrop {
 .revealed .cover {
   transform: none;
   clip-path: inset(0 0 0 100%);
-  transition: clip-path 0.18s ease-out;
+  transition: clip-path var(--tear, 0.18s) ease-out;
 }
 .revealed .fold {
   display: none;
@@ -1652,4 +1652,116 @@ dialog::backdrop {
 }
 .gutterReceipt .actions {
   flex-wrap: wrap;
+}
+
+/* Runner controls share the checkout's paper and green ink. */
+.runnerTools {
+  display: inline-flex;
+}
+#tools .runnerTools button:first-child {
+  border-radius: 20px 0 0 20px;
+  padding-right: 9px;
+}
+#tools .runnerTools button:last-child {
+  border-radius: 0 20px 20px 0;
+  padding: 6px 10px 6px 8px;
+  border-left: 0;
+}
+.runnerState {
+  padding: 4px 9px;
+  border-radius: 18px;
+  background: #f0e8d6;
+  font-size: 14px;
+}
+.runnerState.enabled {
+  background: #dce7cb;
+  color: var(--green);
+}
+.runnerSwitch {
+  display: flex;
+  justify-content: space-between;
+  width: 100%;
+  text-align: left;
+  gap: 10px;
+  padding: 12px 0;
+  border-block: 1px dashed var(--line);
+}
+.runnerSwitch span {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 14px;
+}
+.runnerSwitch i {
+  width: 44px;
+  border-radius: 20px;
+  background: #9a8a72;
+  padding: 3px;
+  box-shadow: inset 0 1px 3px #47381b47;
+}
+.runnerSwitch i:after {
+  content: '';
+  display: block;
+  height: 18px;
+  width: 18px;
+  border-radius: 50%;
+  background: var(--paper);
+  box-shadow: 0 1px 2px #47381b66;
+}
+.runnerSwitch[aria-checked='true'] span {
+  color: var(--green);
+}
+.runnerSwitch[aria-checked='true'] i {
+  background: var(--green);
+}
+.runnerSwitch[aria-checked='true'] i:after {
+  margin-left: auto;
+}
+.runnerSizes {
+  margin-top: 12px;
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+}
+.runnerSizes button {
+  background: #fff8e4;
+  border: 1px solid #cdbc99;
+  border-radius: 9px;
+  min-height: 42px;
+  font-size: 14px;
+  box-shadow: 0 2px 0 #caba98;
+}
+.runnerSizes button[aria-pressed='true'] {
+  color: var(--paper);
+  background: var(--green);
+  border-color: var(--green);
+  box-shadow: 0 2px 0 #143f30;
+}
+.runnerNote {
+  background: #f5ebd4;
+  border-radius: 10px;
+  padding: 0 14px 1px;
+}
+@media (max-width: 435px) {
+  .runnerSizes {
+    grid-template-columns: 1fr 1fr;
+  }
+  #tools {
+    gap: 6px;
+  }
+  #tools button {
+    font-size: 12px;
+    padding: 6px 9px;
+  }
+}
+
+@media (max-height: 780px) {
+  #content:has(.runnerSizes) p {
+    margin: 8px 0 10px;
+    line-height: 1.35;
+  }
+  #content:has(.runnerSizes) h3 {
+    margin-top: 12px;
+  }
 }

@@ -4,21 +4,27 @@
 
 The target is about 5–6 hours of active play, with room for longer campaigns. The model assumes manual peeling until automation, the optional auto-upgrade order, payments above the restock price until Auto-pay and advancing to the next affordable tier when a box empties. It prioritizes permanent automation, then prize growth, speed and gem drops. Boxes stay at level 1. The player pays for replacements, falls back to affordable stock after a shortfall and allows one second to claim a free card plus normal peeling time when there is no affordable stock. Dialog and background time are excluded.
 
-Run `node tools/sim.js` to reproduce the 750 campaigns. The script seeds a 32-bit linear congruential generator with 117 and runs 50 fresh campaigns per strategy and size preference. The table gives median active minutes rounded to the nearest minute, using sorted observation 26 as in the previous version. Each size column shows the old layout (commit dd7a4e6) followed by the fixed layout. Each run starts with 25 cards. The two bulk strategies buy the largest affordable box up to their target, prioritizing the next tier. The 25-card strategy uses the default Box runner. All campaigns reached victory.
+Run `node tools/sim.js` to reproduce the 750 campaigns. The script seeds a 32-bit linear congruential generator with 117 and runs 50 fresh campaigns per strategy and size preference. The table gives median active minutes rounded to the nearest minute, using sorted observation 26 as in the previous version. Each size column compares the previous automation (commit 4353c13) with simultaneous peeling and Instant open. Each run starts with 25 cards. The bulk strategies use the Box runner preference with smaller sizes allowed. Both prioritize the next tier. The 25-card strategy never buys larger boxes. All campaigns reached victory.
 
 | Strategy | 25 cards | Prefer 50 | Prefer 100 | Rebirths |
 | --- | ---: | ---: | ---: | ---: |
-| Recommended banks of 10, 24, 40 and 52 | 342 → 355 | 354 → 357 | 367 → 369 | 4 |
-| Same, with 40 ms extra delay per pull | 374 → 379 | 377 → 388 | 390 → 393 | 4 |
-| Faster manual start and 10% later rebirths | 346 → 364 | 358 → 360 | 371 → 368 | 4 |
-| Slower manual start and 5% earlier rebirths | 371 → 381 | 377 → 390 | 386 → 401 | 4 |
-| Longer runs banking at 13, 31 and 52 | 345 → 360 | 355 → 358 | 363 → 367 | 3 |
+| Recommended banks of 10, 24, 40 and 52 | 355 → 364 | 357 → 367 | 369 → 388 | 4 |
+| Same, with 40 ms extra delay per pull | 379 → 395 | 388 → 390 | 393 → 406 | 4 |
+| Faster manual start and 10% later rebirths | 364 → 361 | 360 → 369 | 368 → 377 | 4 |
+| Slower manual start and 5% earlier rebirths | 381 → 396 | 390 → 401 | 401 → 415 | 4 |
+| Longer runs banking at 13, 31 and 52 | 360 → 363 | 358 → 365 | 367 → 376 | 3 |
 
-Royal Garden and Fortune Falls have higher unlock prices to preserve campaign length. Larger boxes cost less per card and can take longer to finish before the next upgrade. Results vary with luck, tray use, switching early and rebirth timing. For example, the recommended 25-card strategy had a 331–372 minute range between sorted observations 6 and 45.
+The 25-card fast-start sample came out slightly faster. A follow-up with 300 matching seeds (117 + 101 × trial number, starting at zero) put the median at 358 minutes before the update and 362 minutes after. Individual results vary with luck and player choices.
 
-One sample of 50 campaigns came out a few minutes shorter for fast starters buying 100 cards. A follow-up comparison ran this strategy in each version with 300 matching starting seeds (117 + 101 × trial number, starting at zero). The median rose from 364 to 371 minutes. Individual campaign lengths still vary.
+The accelerated browser campaign used seed 217 and included extra draws for the reel artwork. It reached boxes 5, 7, 8, 11 and 15 in successive runs. The victory screen recorded 43,318 pulls over about 6 hours 15 minutes of modeled play.
 
-The accelerated browser campaign used seed 217 and included extra draws for reel artwork. It reached boxes 5, 7, 9, 11 and 15 in successive runs. The victory screen recorded 40,034 pulls over about 5 hours 48 minutes of modeled play.
+## Automation
+
+The auto-peeler loads up to one, two or three strips per cycle, depending on Wide tray rank. It only loads strips still covered on the current card. It resolves the payouts in order, including per-tab odds changes, upgrade purchases and gem rolls. An upgrade bought during a batch affects the timing of the next batch.
+
+A cycle costs 0.86, 1.48 or 1.96 time units for one, two or three tabs plus 0.14 units to tear them together. Instant open removes that last step. Divide the total by the auto-peeler rank speed (0.65, 0.85, 1.05, 1.28 or 1.50) and by 1 + 0.08 × Brass gears rank to get seconds. For example, a four-tab card at maximum tray width needs one three-tab cycle and one single-tab cycle. Wide tray costs 5 and 10 tokens. Instant open costs 9. Auto-upgrade includes both.
+
+The runner switch defaults to on when unlocked. Repeat mode uses the previous size for the current theme and 25 for a new theme. A fixed size applies to both. Smaller purchases are opt-in. With them enabled a 100-card order can fall back to 50 and then 25 without changing the fixed preference. On the highest tier the next theme gets the first attempt at every permitted size. Other tiers repeat their own theme. No automatic purchase crosses a card boundary early or buys a free ticket.
 
 ## Box economics
 
@@ -52,9 +58,8 @@ The jump from an $18,000 unlock to $220,000 creates the first major slowdown. Th
 
 - Each row in `economy.js` gives a dollar unit, five unit prizes and five match weights per thousand. The residual probability is a miss. Each Lucky charm rank adds 25 to the first weight and each Pressed clover rank adds 12. Loaded ink adds 11 and 6 per rank to the second and third weights. Each theme then applies its own rule. The card footer enumerates every outcome in the same decision tree used for pulling. It combines equal payouts per symbol and displays the chance of each amount, including misses, rounded to two decimal places. Gem drops and box completion awards are separate.
 - For a win, multiply the adjusted prize by the unit, the permanent bank multiplier, 1 + 0.25 × Bigger prizes rank, 1 + 0.12 × Golden ink rank and 1 + 0.08 × Hot streak rank × min(4, prior consecutive wins). Round to the nearest dollar. A completion bonus separately pays 0.18 × total tabs in the box × Box bonus rank × the upgraded dollar unit, rounded. Wholesale cuts 7% of unlock and restock prices per rank. Each box level adds 18, 14 and 8 to the first three weights, for four additional percentage points per level. Levels 2 through 5 cost 1, 2, 3 and 4 run tokens respectively. They reset at rebirth.
-- The loan is $4,000,000,000. Token n costs a cumulative payment of 10n dollars through token 10, then round(100 × 2^((n − 10)/8)), capped at the full loan. This gives 213 possible payment tokens. Auto-pay reserves one replacement before paying up to 20% of each payout rounded down. Once the final theme unlocks it pays all spare cash. It can use the reserve for the winning payment.
+- The loan is $4,000,000,000. Token n costs a cumulative payment of 10n dollars through token 10, then round(100 × 2^((n − 10)/8)), capped at the full loan. This gives 213 possible payment tokens. Auto-pay reserves one replacement at the runner’s target size (the last size purchased if the runner is off) before paying up to 20% of each payout rounded down. Once the final theme unlocks it pays all spare cash. It can use the reserve for the winning payment.
 - Gem probability per tab is 0.001 + 0.00005 × (box number − 1) + 0.00009 × Gem finder rank + 0.00007 × Crystal lens rank. Misses and wins both roll. The 740th pull without a drop guarantees a gem. Every banked gem grants one permanent skill point. The multiplier for n banked gems is 1.12^min(n,52) × (1 + 0.02 × max(0,n − 52)). Beyond 52, growth is linear.
-- The auto-peeler has five speeds of 0.65, 1, 1.35, 1.7 and 2 pulls per second. Brass gears adds 8% per rank, capped at 2.32 pulls per second overall. Manual trays can open up to three strips. Manual pulls reset the auto timer.
 - The starter budget is $80. Gutter Luck is always free between cards. It can restore the starter budget in at most 80 cards. No token purchase is required for a win. The odds of a positive return never drop to zero. `tools/rules.js` exercises each special rule, zero-cash recovery in every box, unlock ordering, the payment curve and the dry-spell guarantees.
 
 ## Gutter Luck

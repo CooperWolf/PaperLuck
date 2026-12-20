@@ -40,13 +40,16 @@ const order = E.guide
 const forever = 'starter binder ink speed magnet ink purse speed magnet ink charm charm purse purse'.split(
   ' ',
 )
-// Prefer the largest affordable size up to the target, prioritizing a new theme.
-function refill(s, size) {
-  if (size === 25) return E.restock(s)
-  const buy = (i) => [100, 50, 25].some((n) => n <= size && E.open(s, i, n))
-  return (s.i === s.top && buy(s.i + 1)) || buy(s.i)
+// Charge the entire load and tear time at the start of each automatic batch.
+// Upgrades bought mid-batch apply on the following cycle.
+function cycle(s, style) {
+  const width = E.batchSize(s)
+  const seconds = E.cycleTime(s, width)
+  if (!s.u.press || width / seconds < style.min) return { count: 1, time: 1 / style.min }
+  return { count: width, time: seconds }
 }
 function sim(log, style) {
+  const prefs = { size: style.size, smaller: true }
   let elapsed = 0,
     bank = 0,
     sp = 0,
@@ -60,10 +63,17 @@ function sim(log, style) {
       prev = 0
     const owned = { ...s.u }
     E.open(s, 0)
+    let pending = 0
     while (t < 1e5) {
-      t += style.pause + 1 / Math.max(style.min, E.rate(s))
+      if (!pending) {
+        const { count, time } = cycle(s, style)
+        t += time
+        pending = count
+      }
+      pending--
+      t += style.pause
       let { win, bonus, complete } = E.draw(s, rng)
-      if (s.u.split) E.autoPay(s, win + bonus)
+      if (s.u.split) E.autoPay(s, win + bonus, prefs)
       else E.pay(s, s.cash - E.refill(s))
       if (s.paid === E.debt && s.boxes[14].clears) break
       while (idx < order.length) {
@@ -85,13 +95,14 @@ function sim(log, style) {
       }
       if (complete) {
         const before = s.i
-        if (!refill(s, style.size)) {
+        if (!E.restock(s, prefs)) {
           while (s.cash < E.refill(s, 0, 25)) {
             E.takeFree(s)
             t += 1
             while (E.remaining(s)) {
-              E.draw(s, rng)
-              t += style.pause + 1 / Math.max(style.min, E.rate(s))
+              const { count, time } = cycle(s, style)
+              t += time + style.pause * count
+              for (let j = 0; j < count; j++) E.draw(s, rng)
             }
           }
           for (let i = s.top; i >= 0; i--) if (E.open(s, i, 25)) break
@@ -102,6 +113,7 @@ function sim(log, style) {
         }
       }
       if (
+        !pending &&
         run < (style.targets || E.marks).length &&
         s.gems + bank >= (style.targets || E.marks)[run] * style.wait
       )

@@ -41,8 +41,8 @@ const upgrades = {
   value: ['cash', 'Bigger prizes', '+25% to all payouts.'],
   order: ['box', 'Box runner', 'Buy the next tier or restock when empty.'],
   split: ['book', 'Auto-pay', 'Save for a box, then pay 20%. Box 15 pays all spare cash.'],
-  tray: ['tray', 'Wide tray', 'Peel one more strip per drag.'],
-  tap: ['hand', 'Instant open', 'Tap a strip to pop it open.'],
+  tray: ['tray', 'Wide tray', 'Open an extra tab per drag or auto-peel.'],
+  tap: ['hand', 'Instant open', 'Tap to open. Auto-peeler skips the tear delay.'],
   luck: ['clover', 'Lucky charm', '+2.5% chance to match.'],
   weight: ['star', 'Loaded ink', '+1.7% chance of mid-tier matches.'],
   pity: ['heart', 'Safety net', 'Win after 4, then 2 misses.'],
@@ -63,7 +63,7 @@ const permanents = {
 const guide = E.guide
 function fresh() {
   return {
-    version: 5,
+    version: 6,
     s: E.start(),
     stats: { seconds: 0, tabs: 0, total: 0, best: 0, runs: 0 },
     victory: null,
@@ -74,6 +74,7 @@ function fresh() {
     press: true,
     split: true,
     order: true,
+    runner: { size: 0, smaller: false },
     guide: false,
     seed: Math.floor(Math.random() * 4294967296),
   }
@@ -144,6 +145,10 @@ function decode(raw) {
     data.s.free ??= E.start().free
     data.version = 5
   }
+  if (data.version === 5) {
+    data.runner = { size: 0, smaller: false }
+    data.version = 6
+  }
   const v = validate(data),
     s = v.s
   if (
@@ -154,7 +159,8 @@ function decode(raw) {
     s.free.faces.filter(Boolean).length !== s.free.count % 2 ||
     s.free.gross > s.free.count * 5 ||
     (s.free.active && E.card(s, s.i).used > 0) ||
-    v.version !== 5 ||
+    v.version !== 6 ||
+    ![0, ...E.packs].includes(v.runner.size) ||
     v.volume > 1 ||
     s.i > s.top ||
     s.top > 14 ||
@@ -454,6 +460,9 @@ function guideBuy() {
   const count = E.levels(E.costs)
   for (let k of guide) if (++count[k] > s.u[k] && !shopBuy(k, false)) return
 }
+function runnerPrefs() {
+  return save.order && s.u.order ? save.runner : undefined
+}
 function finish(el, result, auto) {
   const { out, state, clone } = result
   s = save.s = clone
@@ -482,14 +491,14 @@ function finish(el, result, auto) {
       burst(innerWidth / 2, innerHeight * 0.4, 60)
     } else if (win) audio.fx(big ? 'big' : 'win', auto)
   }
-  if (s.u.split && save.split) E.autoPay(s, total)
+  if (s.u.split && save.split) E.autoPay(s, total, runnerPrefs())
   if (save.guide) guideBuy()
   if (out.free && out.cardComplete && !el) newCard()
   if (complete) {
     const i = s.i,
       gross = s.boxes[i].gross
     if (bonus && speed <= 4) toast('Box bonus +' + compact(bonus))
-    if (!victoryReady() && save.order && s.u.order && E.restock(s)) {
+    if (!victoryReady() && runnerPrefs() && E.restock(s, save.runner)) {
       if (speed <= 4) {
         const cost = s.boxes[s.i].spent
         toast('Won ' + compact(gross) + ' · Bought ' + s.boxes[s.i].cards + ' cards for ' + compact(cost))
@@ -518,9 +527,11 @@ function available() {
 }
 function pull(el, auto = false, first = null) {
   if (!el || dialog.open || !E.remaining(s) || el.classList.contains('revealed')) return
-  const batch = auto ? 1 : 1 + s.u.tray
+  const batch = E.batchSize(s)
+  const tear = auto ? E.tearTime(s) / speed : s.u.tap ? 0 : 0.18
   const stack = [el, ...available().filter((x) => x !== el)].slice(0, batch)
   for (let j = 0; j < stack.length; j++) {
+    stack[j].style.setProperty('--tear', tear + 's')
     finish(stack[j], (!j && first) || peek(), auto)
     if (!el.isConnected || dialog.open) break
   }
@@ -529,7 +540,7 @@ function pull(el, auto = false, first = null) {
     lock = performance.now() + (s.u.tap ? 760 : 90)
   }
   if (el.isConnected && !available().length) {
-    const delay = auto ? Math.min(575, 820 / E.rate(s)) : s.u.tap ? 760 : 650
+    const delay = auto ? Math.min(s.u.tap ? 300 : 575, 820 / E.rate(s)) : s.u.tap ? 760 : 650
     lock = performance.now() + delay / speed
     clearTimeout(queued)
     queued = setTimeout(() => {
@@ -607,18 +618,41 @@ function nextMark() {
 function shopRow(k, forever = false) {
   const [pic, name, description] = (forever ? permanents : upgrades)[k],
     level = (forever ? s.f : s.u)[k]
+  if (k === 'order' && level)
+    return btn(
+      'runner',
+      '<span class="tile">' +
+        icon('box', 34) +
+        '</span><span class="copy"><span class="title">Box runner</span><span class="desc">' +
+        runnerLabel() +
+        '</span></span>' +
+        '<span class="runnerState ' +
+        (save.order ? 'enabled' : '') +
+        '">' +
+        (save.order ? 'On' : 'Off') +
+        '</span>' +
+        line('settings', 21),
+      'row',
+    )
   const req = forever && E.needs[k],
     locked = req && !s.f[req]
   const arr = (forever ? E.tree : E.costs)[k],
     cost = arr[level],
     ready = !locked && cost <= (forever ? save.sp : s.rt)
+  const width = Math.min(E.stock(s).tabs, 1 + s.u.tray)
   const desc = locked
     ? 'Requires ' + permanents[req][1]
-    : k === 'press'
-      ? level
-        ? 'Peeling ' + Number(E.rate(s).toFixed(2)) + ' tabs/sec.'
-        : 'Automatically peel tabs.'
-      : description
+    : k === 'tray' && level
+      ? 'Up to ' + (level + 1) + ' tabs per drag or auto-peel.'
+      : k === 'press'
+        ? level
+          ? width +
+            (width > 1 ? ' tabs' : ' tab') +
+            ' per cycle · ' +
+            Number(E.rate(s).toFixed(2)) +
+            ' tabs/sec.'
+          : 'Automatically peel tabs.'
+        : description
   return btn(
     (forever ? 'skill-' : 'upgrade-') + k,
     `<span class="tile">${pic === 'hand' ? line(pic, 29) : icon(pic, 34)}</span>
@@ -769,6 +803,7 @@ function renderSingle() {
 }
 function renderBox(next) {
   html('number', `Box ${String(s.i + 1).padStart(2, 0)} <small>/ 15</small>`)
+  const refillSize = E.runnerSize(s, runnerPrefs())
   const left = E.remaining(s),
     b = s.boxes[s.i]
   html(
@@ -827,7 +862,7 @@ function renderBox(next) {
       'levelLink',
     ) +
       (left
-        ? '<span>Refill · ' + E.packOf(s) + ' cards <b>' + money(E.refill(s)) + '</b></span>'
+        ? '<span>Refill · ' + refillSize + ' cards <b>' + money(E.refill(s, s.i, refillSize)) + '</b></span>'
         : '<span><b>' +
           (E.refill(s, s.i, offer) / offer).toLocaleString('en-US', { style: 'currency', currency: 'USD' }) +
           '</b> per card</span>'),
@@ -839,12 +874,13 @@ function renderTools() {
     ['press', 'order', 'split']
       .filter((k) => s.u[k])
       .map((k) =>
-        btn(
-          'toggle-' + k,
-          (save[k] ? line('check', 14) : '○') +
-            { press: 'Peeler', order: 'Box runner', split: 'Auto-pay' }[k],
-          save[k] ? 'on' : '',
-        ),
+        k === 'order'
+          ? `<span class="runnerTools"><button data-go="toggle-order" role="switch" aria-checked="${save.order}" class="${save.order ? 'on' : ''}">Box runner <b>${save.order ? 'On' : 'Off'}</b></button><button data-go="runner" aria-label="Box runner settings" title="Box runner settings" class="${save.order ? 'on' : ''}">${line('settings', 16)}</button></span>`
+          : btn(
+              'toggle-' + k,
+              (save[k] ? line('check', 14) : '○') + { press: 'Peeler', split: 'Auto-pay' }[k],
+              save[k] ? 'on' : '',
+            ),
       )
       .join('') +
       (s.u.press
@@ -880,14 +916,61 @@ function victory() {
   audio.fx('victory')
   burst(innerWidth / 2, innerHeight * 0.36, 100)
 }
+function runnerLabel() {
+  const { size, smaller } = save.runner
+  return (
+    (size ? size + ' cards' : 'Repeat last size') +
+    ' · ' +
+    (smaller && size !== 25 ? 'Smaller sizes allowed' : 'Exact size only')
+  )
+}
+function runnerSettings() {
+  const { size, smaller } = save.runner
+  const target = E.runnerSize(s, save.runner)
+  const toggle = (id, title, active) =>
+    `<button class="runnerSwitch" data-go="runner-${id}" role="switch" aria-checked="${active}">${title}<span>${active ? 'On' : 'Off'}<i></i></span></button>`
+  modal(
+    'Box runner',
+    toggle('power', 'Buy when a box runs out', save.order) +
+      '<h3>Preferred size</h3>' +
+      '<div class="runnerSizes" role="group" aria-label="Preferred box size">' +
+      [0, ...E.packs]
+        .map(
+          (n) =>
+            `<button data-go="runner-${n}" aria-pressed="${size === n}">${n ? n + ' cards' : 'Repeat'}</button>`,
+        )
+        .join('') +
+      '</div>' +
+      '<p class="fine">' +
+      (size
+        ? 'Use this size for refills and new themes.'
+        : 'Repeat your last size for this theme. Start new themes with 25 cards.') +
+      '</p>' +
+      toggle('smaller', 'Allow smaller boxes', smaller) +
+      '<p class="fine">' +
+      (size === 25
+        ? '25 cards is the smallest size. This setting applies to larger sizes.'
+        : smaller
+          ? 'Try smaller sizes if needed, largest first.'
+          : 'Stop if the chosen size is too expensive.') +
+      '</p>' +
+      '<div class="runnerNote">' +
+      stat(themes[s.i].name + ' · ' + target + ' cards', money(E.refill(s, s.i, target))) +
+      '<p class="fine">At your highest tier, try the next theme before refilling. Free cards stay manual.</p></div>' +
+      btn('close', 'Done', 'primary'),
+  )
+}
 function boxes(keepPosition = false) {
   const scroll = $('content').scrollTop
   const midCard = E.card(s).used > 0
   modal(
     'Your boxes',
-    (midCard
-      ? '<p class="lowCash">Finish your current card before switching boxes.</p>'
-      : '<p>Choose a size for new purchases. Each theme has a one-time unlock fee. Resume unfinished boxes for free.</p>') +
+    (s.u.order
+      ? btn('runner', line('settings', 17) + ' Box runner · ' + (save.order ? 'On' : 'Off'), 'levelLink')
+      : '') +
+      (midCard
+        ? '<p class="lowCash">Finish your current card before switching boxes.</p>'
+        : '<p>Choose a size for new purchases. Each theme has a one-time unlock fee. Resume unfinished boxes for free.</p>') +
       (midCard || (s.free.active && E.remaining(s))
         ? ''
         : btn(
@@ -944,7 +1027,7 @@ function odds() {
     )
     return
   }
-  const size = E.remaining(s) ? E.packOf(s) : offer
+  const size = E.remaining(s) ? E.runnerSize(s, runnerPrefs()) : offer
   const t = themes[s.i],
     b = s.boxes[s.i]
   const cost = E.levelCost(s)
@@ -1040,7 +1123,11 @@ function paymentEstimate() {
   }
   const preview = { cash: s.cash, paid: s.paid, rt: s.rt, earned: s.earned }
   E.pay(preview, x)
-  const reserve = s.free.active ? E.refill(s, 0, 25) : E.remaining(s) ? E.refill(s) : E.refill(s, s.i, offer)
+  const reserve = s.free.active
+    ? E.refill(s, 0, 25)
+    : E.remaining(s)
+      ? E.refill(s, s.i, E.runnerSize(s, runnerPrefs()))
+      : E.refill(s, s.i, offer)
   $('estimate').innerHTML =
     stat('Cash after payment', money(preview.cash)) +
     stat('Run tokens earned', '+' + (preview.rt - s.rt)) +
@@ -1052,7 +1139,7 @@ function paymentEstimate() {
 function goal() {
   modal(
     'How to win',
-    `<p>You owe ${money(E.debt)}. Peel tabs, match three symbols on a strip, and use your cash to open better boxes. Each box contains 25, 50 or 100 cards. Every card in a box has the same number of tabs. Finish all of them before moving on. Larger sizes save 5% or 10% on cards. Box runner repeats your size or unlocks the next theme with 25 cards. Spend run tokens on a box’s level to improve its odds. Short on cash? Pick up a free Gutter Luck card in Boxes. Peel both tabs to earn $1–$10, then take another or buy a box.</p>
+    `<p>You owe ${money(E.debt)}. Peel tabs, match three symbols on a strip, and use your cash to open better boxes. Each box contains 25, 50 or 100 cards. Every card in a box has the same number of tabs. Finish all of them before moving on. Larger sizes save 5% or 10% on cards. Use the switch under the card to turn Box runner on or off. Its gear lets you choose the size and allow smaller purchases. The runner tries to unlock the next theme before refilling your highest box. Spend run tokens on a box’s level to improve its odds. Short on cash? Pick up a free Gutter Luck card in Boxes. Peel both tabs to earn $1–$10, then take another or buy a box.</p>
  <p>Pay down debt to earn run tokens. Your first tokens can buy an auto-peeler. Turn on auto-upgrades under the ticket to let it shop for you.</p>
  <p>When progress slows, rebirth to bank rare gems and spend skill points in Forever. Aim for 10 gems on your first run.</p>
  ${stat('Box 15 cleared', s.boxes[14].clears ? 'Yes' : 'No')}${stat('Debt paid', money(s.paid))}${btn('close', 'Back to the desk', 'primary')}`,
@@ -1109,8 +1196,8 @@ function rebirth() {
   save.sp += n
   save.stats.runs++
   s = save.s = E.start(s.f, s.bank + n)
-  save.press = save.split = save.order = true
-  if (s.u.order) E.open(s, 0)
+  save.press = save.split = true
+  if (runnerPrefs()) E.restock(s, save.runner)
   if (save.guide) guideBuy()
   dialog.close()
   makeCard()
@@ -1206,8 +1293,22 @@ function command(id) {
       save.guide = !save.guide
       if (save.guide) guideBuy()
       break
+    case 'runner': {
+      if (!s.u.order) break
+      if (key === 'power') save.order = !save.order
+      else if (key === 'smaller') save.runner.smaller = !save.runner.smaller
+      else if (key && [0, ...E.packs].includes(+key)) save.runner.size = +key
+      runnerSettings()
+      if (key)
+        $('content')
+          .querySelector('[data-go="' + id + '"]')
+          ?.focus({ preventScroll: true })
+      break
+    }
     case 'toggle':
       save[key] = !save[key]
+      if (key === 'order')
+        toast(save.order ? 'Box runner on · ' + runnerLabel() : 'Box runner off · Buy your next box manually')
       break
     case 'upgrade':
       shopBuy(key)
@@ -1343,18 +1444,29 @@ function tick(now) {
   if (!document.hidden && !dialog.open) {
     save.stats.seconds += dt * speed
     if (save.press && s.u.press && !drag && E.remaining(s)) {
-      autoClock += dt * speed * E.rate(s)
-      if (autoClock >= 1 && now >= lock) {
-        if (speed > 4) {
-          while (autoClock >= 1 && !dialog.open && E.remaining(s)) {
-            finish(null, peek(), true)
-            autoClock--
+      // Track elapsed seconds so each batch pays its own loading and tear time.
+      autoClock += dt * speed
+      if (now >= lock) {
+        let changed = false
+        while (!dialog.open && E.remaining(s)) {
+          const count = E.batchSize(s),
+            seconds = E.cycleTime(s, count)
+          if (autoClock < seconds) break
+          if (speed <= 4) {
+            const el = available()[0]
+            if (el) {
+              autoClock = Math.min(seconds, autoClock - seconds)
+              pull(el, true)
+            }
+            break
           }
+          autoClock -= seconds
+          for (let j = 0; j < count && !dialog.open; j++) finish(null, peek(), true)
+          changed = true
+        }
+        if (changed) {
           if (E.remaining(s)) newCard()
           render()
-        } else if (available().length) {
-          autoClock = Math.min(1, autoClock - 1)
-          pull(available()[0], true)
         }
       }
     } else autoClock = 0

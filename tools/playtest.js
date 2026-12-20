@@ -88,8 +88,16 @@ const fs = require('node:fs')
     await page.locator('.strip:not(.revealed)').first().click()
     assert.equal(await get('save.stats.tabs'), 3)
     assert.match(await page.innerText('#remaining'), /24 \/ 25 cards left/)
-    await page.waitForFunction(() => save.stats.tabs === 4)
+    await page.waitForFunction(() => save.stats.tabs === 5)
     await go('toggle-press')
+    assert.equal(await page.locator('.strip.revealed').count(), 2)
+    assert.equal(
+      await page
+        .locator('.strip.revealed .cover')
+        .first()
+        .evaluate((el) => getComputedStyle(el).transitionDuration),
+      '0s',
+    )
     if (await get('E.card(s).used')) await page.locator('.strip:not(.revealed)').first().click()
     await page.waitForSelector('.strips[data-tabs="3"] .strip:not(.revealed)')
     assert.equal(await page.locator('.strip').count(), 3)
@@ -239,7 +247,7 @@ const fs = require('node:fs')
       const migrated = decode(JSON.stringify(old))
       return [migrated.version, migrated.s.cash, E.remaining(migrated.s), E.remaining(migrated.s, 1)]
     })
-    assert.deepEqual(legacy, [5, 109, 7, 0])
+    assert.deepEqual(legacy, [6, 109, 7, 0])
     assert.deepEqual(
       await page.evaluate(() => {
         const old = fresh()
@@ -271,6 +279,58 @@ const fs = require('node:fs')
       2,
     )
     console.log('PASS custom payments, upgrades, depletion, rescue and save migration from versions 1–3')
+    const previous = await page.evaluate(() => {
+      const v = fresh()
+      v.version = 5
+      delete v.runner
+      v.order = false
+      v.s.u.order = 1
+      restore(decode(JSON.stringify(v)))
+      return [save.order, save.runner]
+    })
+    assert.deepEqual(previous, [false, { size: 0, smaller: false }])
+    const state = () => get('[save.order,save.runner.size,save.runner.smaller]')
+    await go('toggle-order')
+    await page.click('#tools [data-go="runner"]')
+    await go('runner-100')
+    await go('runner-smaller')
+    assert.deepEqual(await state(), [true, 100, true])
+    await go('runner-power')
+    assert.equal(await page.getAttribute('[data-go="runner-power"]', 'aria-checked'), 'false')
+    await go('close')
+    await page.reload()
+    assert.deepEqual(await state(), [false, 100, true])
+    assert.equal(await page.getAttribute('[data-go="toggle-order"]', 'aria-checked'), 'false')
+    const finishBox = () =>
+      page.evaluate(() => {
+        s.cash = 500
+        E.open(s, 0, 25)
+        s.boxes[0].count = 72
+        s.u.tray = 2
+        s.u.press = 1
+        s.cash = 345
+        save.seed = 17
+        makeCard()
+        render()
+        autoClock = 4
+      })
+    await finishBox()
+    await page.waitForFunction(() => s.done === 3)
+    assert.equal(await get('E.remaining(s)'), 0)
+    assert.equal(await get('s.top'), 0)
+    await page.click('#list [data-go="runner"]')
+    await go('runner-power')
+    await go('close')
+    assert.equal(await get('E.remaining(s)'), 0)
+    await finishBox()
+    await page.waitForFunction(() => s.done === 6)
+    await go('toggle-press')
+    assert.deepEqual(await get('[s.i,E.remaining(s),s.boxes[s.i].spent]'), [1, 50, 347])
+    await go('toggle-order')
+    await get('s.gems=1;s.f.binder=1;s.f.starter=1;rebirth()')
+    assert.deepEqual(await state(), [false, 100, true])
+    assert.deepEqual(await get('[s.cash,E.remaining(s)]'), [80, 0])
+    console.log('PASS runner switch, preferred size, smaller purchase, reload, v5 migration and rebirth')
     const campaigns = await page.evaluate(() => {
       restore(fresh())
       save.seed = 217
@@ -279,25 +339,28 @@ const fs = require('node:fs')
       speed = 600
       const upgrades =
         'starter binder ink speed magnet ink purse speed magnet ink charm charm purse purse'.split(' ')
+      function playCycle() {
+        const width = s.u.press ? E.batchSize(s) : 1
+        save.stats.seconds += s.u.press ? E.cycleTime(s, width) : 1 / 0.55
+        for (let j = 0; j < width && !save.victory; j++) {
+          finish(null, peek(), true)
+          if (!s.u.split && !s.free.active) {
+            E.pay(s, s.cash - E.refill(s))
+            guideBuy()
+          }
+        }
+      }
       const runs = []
       for (let r = 0; r <= 4 && !save.victory; r++) {
         if (!E.remaining(s)) E.open(s, 0)
         let start = save.stats.seconds
         while (!save.victory && s.done < 60000) {
-          save.stats.seconds += 1 / Math.max(0.55, E.rate(s))
-          finish(null, peek(), true)
-          if (!s.u.split) {
-            E.pay(s, s.cash - E.refill(s))
-            guideBuy()
-          }
+          playCycle()
           if (!E.remaining(s) && !save.victory) {
             while (s.cash < E.refill(s, 0, 25)) {
               E.takeFree(s)
               save.stats.seconds++
-              while (E.remaining(s)) {
-                save.stats.seconds += 1 / Math.max(0.55, E.rate(s))
-                finish(null, peek(), true)
-              }
+              while (E.remaining(s)) playCycle()
             }
             if (!E.restock(s)) for (let i = s.top; i >= 0; i--) if (E.open(s, i)) break
           }

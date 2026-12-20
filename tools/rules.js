@@ -281,3 +281,70 @@ for (let i = 0; i < 15; i++)
     assert.equal(s.cash, 0)
   }
 console.log('PASS card completion, discounts, repeat purchases and next-tab probabilities for all 45 boxes')
+
+for (const [cash, smaller, theme, size, spent] of [
+  [568, true, 1, 100, 568],
+  [567, true, 1, 50, 347],
+  [346, true, 1, 25, 230],
+  [229, true, 0, 50, 152],
+  [151, true, 0, 25, 80],
+  [79, true, 0, 0, 0],
+  [567, false, 0, 100, 288],
+  [287, false, 0, 0, 0],
+]) {
+  s = E.start()
+  s.cash = cash
+  const prefs = { size: 100, smaller }
+  assert.equal(E.restock(s, prefs), Boolean(size))
+  assert.deepEqual([s.i, E.remaining(s), s.cash], [theme, size, cash - spent])
+  assert.equal(prefs.size, 100)
+}
+s = E.start()
+s.cash = 300
+assert.ok(E.open(s, 0, 50))
+assert.equal(E.restock(s, { size: 100, smaller: true }), false)
+s.boxes[0].count = E.capacity(s.boxes[0])
+s.cash = 160
+assert.ok(E.restock(s))
+assert.equal(E.remaining(s), 50)
+s.cash = 310
+assert.equal(E.autoPay(s, 500, { size: 100, smaller: true }), 22)
+assert.equal(s.cash, 288)
+assert.equal(E.autoPay(s, 500, { size: 25, smaller: false }), 100)
+s = E.start()
+assert.ok(E.takeFree(s))
+E.draw(s, won)
+E.draw(s, won)
+assert.equal(E.restock(s, { size: 25, smaller: true }), false)
+assert.equal(s.free.active, true)
+console.log('PASS runner exact size, partial affordability, fallback priority, reserve, free card exclusion')
+
+for (const i of [0, 1, 3]) {
+  for (const press of [1, 2, 3, 4, 5]) {
+    s = start(i)
+    s.u.press = press
+    const tabs = E.card(s).tabs
+    let previous = 0
+    for (const tray of [0, 1, 2]) {
+      s.u.tray = tray
+      s.u.tap = 0
+      const normal = E.rate(s)
+      assert.ok(normal >= previous)
+      previous = normal
+      for (const tap of [0, 1]) {
+        s.u.tap = tap
+        if (tap) assert.ok(E.rate(s) > normal)
+        let total = 0
+        for (let used = 0; used < tabs; ) {
+          s.boxes[i].count = used
+          const n = E.batchSize(s)
+          assert.equal(n, Math.min(1 + tray, tabs - used))
+          total += E.cycleTime(s, n)
+          used += n
+        }
+        approx(E.rate(s), tabs / total)
+      }
+    }
+  }
+}
+console.log('PASS tray widths, card boundaries, instant-open speed and throughput')

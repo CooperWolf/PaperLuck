@@ -44,8 +44,8 @@ const Economy = (() => {
     value: [2, 4, 7, 12, 18],
     order: [2],
     split: [2],
-    tray: [4, 9],
-    tap: [8],
+    tray: [5, 10],
+    tap: [9],
     luck: [3, 6, 12],
     weight: [4, 10, 15],
     pity: [5, 12],
@@ -64,7 +64,7 @@ const Economy = (() => {
     charm: [3, 6],
   }
   const guide =
-    'press order split value edge press luck value gem bonus combo weight press value sale pity luck press gem value weight bonus combo press sale value gem luck pity weight bonus combo sale'.split(
+    'press order split value edge press tray luck value gem bonus combo weight tap press value sale pity luck press tray gem value weight bonus combo press sale value gem luck pity weight bonus combo sale'.split(
       ' ',
     )
   const needs = { speed: 'starter', binder: 'starter', purse: 'ink', charm: 'magnet' }
@@ -108,7 +108,24 @@ const Economy = (() => {
       })),
     }
   }
-  const rate = (s) => [0, 0.65, 1, 1.35, 1.7, 2][s.u.press] * (1 + 0.08 * s.f.speed)
+  // A cycle loads a set of strips and tears them together. Additional slots cost
+  // less time than the first. Instant open skips the tear phase of each cycle.
+  const pressSpeed = (s) => [0, 0.65, 0.85, 1.05, 1.28, 1.5][s.u.press] * (1 + 0.08 * s.f.speed)
+  const tearTime = (s) => (s.u.tap || !s.u.press ? 0 : 0.14 / pressSpeed(s))
+  const cycleTime = (s, count) => [0, 0.86, 1.48, 1.96][count] / pressSpeed(s) + tearTime(s)
+  function batchSize(s) {
+    const { tabs, used } = card(s)
+    return Math.min(1 + s.u.tray, tabs - used)
+  }
+  // Average throughput over a whole card, including its last partial batch.
+  function rate(s) {
+    if (!s.u.press) return 0
+    const tabs = stock(s).tabs,
+      width = 1 + s.u.tray
+    let time = 0
+    for (let left = tabs; left > 0; left -= width) time += cycleTime(s, Math.min(width, left))
+    return tabs / time
+  }
   const discounted = (s, n) => Math.ceil((n * (100 - 7 * s.u.sale)) / 100)
   const packOf = (s, i = s.i) => (packs.includes(s.boxes[i].cards) ? s.boxes[i].cards : 25)
   const refill = (s, i = s.i, n = packOf(s, i)) =>
@@ -184,11 +201,15 @@ const Economy = (() => {
     }
     return x
   }
-  function autoPay(s, total) {
+  // Size zero preserves the original policy. Repeat the last purchase on this
+  // theme and start with 25 cards when unlocking a new one.
+  const runnerSize = (s, prefs, i = s.i) => prefs?.size || packOf(s, i)
+  function autoPay(s, total, prefs) {
     if (s.free.active) return 0
     const final = s.top === 14
     // Once the last box is cleared, the final payment can use the reserve.
-    const reserve = final && s.boxes[14].clears && s.cash >= debt - s.paid ? 0 : refill(s)
+    const reserve =
+      final && s.boxes[14].clears && s.cash >= debt - s.paid ? 0 : refill(s, s.i, runnerSize(s, prefs))
     const spare = Math.max(0, s.cash - reserve)
     return pay(s, final ? spare : Math.min(spare, total / 5))
   }
@@ -216,10 +237,16 @@ const Economy = (() => {
     s.i = i
     return true
   }
-  function restock(s) {
+  function restock(s, prefs) {
     if (s.free.active || remaining(s)) return false
-    if (s.i === s.top && open(s, s.i + 1)) return true
-    return open(s, s.i)
+    function buy(i) {
+      const target = runnerSize(s, prefs, i)
+      if (open(s, i, target)) return true
+      if (!prefs?.smaller) return false
+      return [50, 25].some((n) => n < target && open(s, i, n))
+    }
+    if (s.i === s.top && s.i + 1 < rows.length && buy(s.i + 1)) return true
+    return buy(s.i)
   }
   // Both the paytable and the sampler use this same decision tree. No previews consume RNG.
   function roll(s, rng) {
@@ -421,6 +448,10 @@ const Economy = (() => {
     levels,
     start,
     rate,
+    batchSize,
+    cycleTime,
+    tearTime,
+    runnerSize,
     price,
     drop,
     pay,
