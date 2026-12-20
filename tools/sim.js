@@ -4,11 +4,37 @@ function rng() {
   seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0
   return seed / 4294967296
 }
+// Measure gross prizes against the replacement price. The first unlock also buys access to the tier.
+function samples(i, level, bank) {
+  const s = E.start(undefined, bank)
+  s.top = i
+  s.boxes[i].level = level
+  let covered = 0,
+    gross = 0
+  const n = 10000
+  for (let j = 0; j < n; j++) {
+    s.cash = E.refill(s, i)
+    E.open(s, i)
+    for (let k = 0; k < E.sizes[i]; k++) E.draw(s, rng)
+    gross += s.cash
+    if (s.cash >= E.refill(s, i)) covered++
+  }
+  return [Math.round(gross / n), ((100 * covered) / n).toFixed(1) + '%']
+}
 for (let i = 0; i < 15; i++) {
-  let s = E.start()
-  s.i = i
-  for (let j = 0; j < 100000; j++) E.draw(s, rng)
-  console.log(i + 1, 'ev', s.cash / 1e5, 'to next', Math.round(((E.prices[i + 1] || E.debt) / s.cash) * 1e5))
+  const bank = [0, 0, 0, 0, 0, 0, 0, 10, 10, 24, 24, 40, 40, 52, 52][i]
+  console.log(
+    'Box',
+    i + 1,
+    'bank',
+    bank,
+    'price',
+    E.refills[i],
+    'mean, covered',
+    ...samples(i, 1, bank),
+    'max level',
+    ...samples(i, 5, bank),
+  )
 }
 const order = E.guide
 const forever = 'starter binder ink speed magnet ink purse speed magnet ink charm charm purse purse'.split(
@@ -27,10 +53,12 @@ function sim(log, style) {
       arr = [],
       prev = 0
     const owned = { ...s.u }
+    E.open(s, 0)
     while (t < 1e5) {
       t += style.pause + 1 / Math.max(style.min, E.rate(s))
       let { win, bonus, complete } = E.draw(s, rng)
-      E.pay(s, s.top === 14 ? s.cash : !s.u.split ? s.cash : 0.2 * (win + bonus))
+      if (s.u.split) E.autoPay(s, win + bonus)
+      else E.pay(s, s.cash - E.refill(s))
       if (s.paid === E.debt && s.boxes[14].clears) break
       while (idx < order.length) {
         const k = order[idx],
@@ -49,9 +77,16 @@ function sim(log, style) {
         s.u[k]++
         idx++
       }
-      if (complete && s.i < 14 && E.open(s, s.i + 1)) {
-        arr.push(Math.round((t - prev) / 60))
-        prev = t
+      if (complete) {
+        const before = s.i
+        if (!E.restock(s)) {
+          while (E.recycle(s)) t += 1
+          for (let i = s.top; i >= 0; i--) if (E.open(s, i)) break
+        }
+        if (s.i > before) {
+          arr.push(Math.round((t - prev) / 60))
+          prev = t
+        }
       }
       if (
         run < (style.targets || E.marks).length &&

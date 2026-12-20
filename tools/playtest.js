@@ -16,6 +16,9 @@ const fs = require('node:fs')
         .click()
     const get = (expr) => page.evaluate(expr)
     const shot = (name) => page.screenshot({ path: 'tools/' + name + '.png' })
+    assert.equal(await page.locator('.strip').count(), 0)
+    await go('open-0')
+    assert.equal(await get('s.cash'), 0)
     await get('save.seed=17')
     const r = await page.locator('.strip').first().boundingBox()
     async function drag(x, up = true) {
@@ -34,7 +37,7 @@ const fs = require('node:fs')
     await shot('result')
     await go('sound')
     assert.equal(await get('save.mute'), true)
-    await go('odds')
+    await page.locator('.odds').click()
     assert.match(await page.innerText('#content'), /fifth/)
     await go('close')
     await go('settings')
@@ -76,7 +79,7 @@ const fs = require('node:fs')
     await go('confirmRebirth')
     await go('restart')
     assert.equal(await get('s.bank'), 12)
-    assert.equal(await get('s.paid+s.top+s.rt+s.cash'), 0)
+    assert.equal(await get('s.paid+s.top+s.rt+s.cash'), 30)
     await go('skill-starter')
     await go('skill-binder')
     assert.equal(await get('save.sp'), 8)
@@ -93,6 +96,82 @@ const fs = require('node:fs')
       }),
       [false, false],
     )
+    await get('restore(fresh());s.cash=10000;render()')
+    await go('pay')
+    const field = page.locator('#paymentAmount')
+    for (const value of ['0', '-2', '1.23', '1e3', 'abc', '10,001', '2,00']) {
+      await field.fill(value)
+      assert.ok(await page.isDisabled('#submitPayment'))
+    }
+    await go('preset-1000')
+    assert.equal(await field.inputValue(), '1000')
+    await field.fill('$2,000')
+    assert.match(await page.innerText('#estimate'), /8,000/)
+    assert.equal(await page.locator('.amountInput span').isVisible(), false)
+    await shot('payment')
+    await go('amount')
+    assert.equal(await get('s.cash'), 8000)
+    assert.equal(await get('s.paid'), 2000)
+    assert.equal(await get('s.rt'), 44)
+    await page.locator('.levelLink').click()
+    await go('level')
+    assert.equal(await get('s.boxes[0].level'), 2)
+    assert.equal(await get('s.rt'), 43)
+    await go('close')
+    await go('open-0')
+    await get('s.boxes[0].count=29;s.u.tap=1;s.u.tray=2;render()')
+    await page.locator('.strip').first().click()
+    assert.equal(await get('s.done'), 1)
+    assert.equal(await page.locator('.strip').count(), 0)
+    await shot('empty')
+    await page.reload()
+    assert.equal(await get('s.boxes[0].level'), 2)
+    assert.equal(await page.locator('.strip').count(), 0)
+    const cash = await get('s.cash')
+    await go('open-0')
+    assert.equal(await get('s.cash'), cash - 30)
+    await get('s.u.press=2;s.boxes[0].count=29;autoClock=1')
+    await page.waitForSelector('.checkout')
+    await page.waitForTimeout(1200)
+    assert.equal(await get('s.done'), 2)
+    await go('pay')
+    await go('preset-' + (await get('s.cash')))
+    await go('amount')
+    for (let i = 0; i < 6; i++) await go('recycle')
+    await go('open-0')
+    assert.equal(await get('s.cash'), 0)
+    // The receipt must use the finished box total even after a same-tier purchase.
+    await page.evaluate(() => {
+      restore(fresh())
+      E.open(s, 0)
+      s.u.order = 1
+      s.cash = 45
+      s.boxes[0].count = 29
+      s.boxes[0].gross = 67
+      save.seed = 17
+      makeCard()
+      render()
+      pull(available()[0])
+    })
+    assert.equal(await get('s.cash'), 17)
+    assert.equal(await get('s.boxes[0].gross'), 0)
+    assert.match(await page.innerText('#toasts'), /Won \$69 .*Bought Lucky Meadow for \$30/)
+    const legacy = await page.evaluate(() => {
+      const old = fresh()
+      old.version = 1
+      old.s.cash = 109
+      old.s.boxes[0].count = 9
+      old.s.boxes.forEach((b, i) => {
+        delete b.level
+        delete b.spent
+        delete b.gross
+        if (i) b.count = 0
+      })
+      const migrated = decode(JSON.stringify(old))
+      return [migrated.version, migrated.s.cash, E.remaining(migrated.s), E.remaining(migrated.s, 1)]
+    })
+    assert.deepEqual(legacy, [2, 109, 21, 0])
+    console.log('PASS custom payments, upgrades, depletion, rescue, v1 migration')
     const campaigns = await page.evaluate(() => {
       restore(fresh())
       save.seed = 217
@@ -103,13 +182,18 @@ const fs = require('node:fs')
         'starter binder ink speed magnet ink purse speed magnet ink charm charm purse purse'.split(' ')
       const runs = []
       for (let r = 0; r <= 4 && !save.victory; r++) {
+        if (!E.remaining(s)) E.open(s, 0)
         let start = save.stats.seconds
         while (!save.victory && s.done < 60000) {
           save.stats.seconds += 1 / Math.max(0.55, E.rate(s))
           finish(null, peek(), true)
           if (!s.u.split) {
-            E.pay(s, s.cash)
+            E.pay(s, s.cash - E.refill(s))
             guideBuy()
+          }
+          if (!E.remaining(s) && !save.victory) {
+            while (E.recycle(s)) save.stats.seconds++
+            if (!E.restock(s)) for (let i = s.top; i >= 0; i--) if (E.open(s, i)) break
           }
           if (nextMark() && s.bank + s.gems >= nextMark()) break
         }
@@ -158,6 +242,7 @@ const fs = require('node:fs')
     })
     mobile.on('pageerror', (e) => errors.push(e.message))
     await mobile.goto(page.url())
+    await mobile.locator('[data-go="open-0"]').tap()
     const client = await mobile.context().newCDPSession(mobile)
     const rect = await mobile.locator('.strip').first().boundingBox()
     for (let step = 0; step <= 10; step++) {

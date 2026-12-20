@@ -6,16 +6,17 @@ A solo incremental game about peeling illustrated paper tickets to escape a $4 b
 
 Open `index.html` in a modern browser. The source folder runs directly. The single-file edition in `dist/index.html` contains the same game with all scripts, styles and artwork embedded. Neither edition needs a server, internet connection or installation.
 
-- Drag right across a strip with a mouse or finger. Match three symbols on a strip to win. Keyboard players can focus a strip with Tab and press Enter or Space.
-- Tap the information button beside the prize row to see probabilities and the current box rule. Boxes refill for free. An unlock lasts the entire run.
-- Pay debt to earn run tokens. Try saving your first three for the auto-peeler. The switches below the ticket let you pause automation or turn on optional auto-upgrades. Pay manually until you have Auto-pay.
+- Spend your starting $30 on Lucky Meadow. Drag right across a strip with a mouse or finger. Match three symbols on a strip to win. Keyboard players can focus a strip with Tab and press Enter or Space.
+- Tap the information button beside the prize row to see probabilities and the current box rule. Each new theme includes its first box. Buy replacements when you run out. Switching back to a partly used box keeps the remaining tabs.
+- Tap the level under the ticket to spend run tokens on that theme. Each level adds four percentage points to its base match chance until rebirth. Box runner buys the next tier if affordable or pays to restock the current one. With no tabs and too little cash for Lucky Meadow, sort scraps to earn up to $5 at a time.
+- Choose Pay debt, select a preset or enter a whole-dollar amount, then confirm. The preview shows your cash balance and new run tokens. Auto-pay keeps enough cash for one replacement unless it can finish the game. Try saving your first three for the auto-peeler. The switches below the ticket let you pause automation or turn on optional auto-upgrades. Pay manually until you have Auto-pay.
 - Rebirth banks your gems, multiplies future prizes and awards permanent skill points. A good first target is 10 gems. Clockwork helper and Standing orders let you start new runs with automation.
 - Finish one full box of Fortune Falls and pay all debt in the same run. Both conditions are required. Endless Mode continues your save and retains your first victory stats.
 - The game pauses while a dialog is open or the tab is hidden. There is no offline income. Sound starts on interaction. The speaker toggles mute and Settings controls volume.
 
 ## Saves
 
-Progress autosaves every four seconds and on page hide, using localStorage under `paperluck-v1`. Storage depends on the browser, origin, file path and privacy settings. Use Settings → Export before moving files, switching devices or clearing browser data. Import asks for confirmation before replacing the active save. Hard reset also requires confirmation.
+Progress autosaves every four seconds and on page hide, using localStorage under `paperluck-v1`. Older saves keep any remaining tabs in unlocked boxes and start each theme at level 1. Storage depends on the browser, origin, file path and privacy settings. Use Settings → Export before moving files, switching devices or clearing browser data. Import asks for confirmation before replacing the active save. Hard reset also requires confirmation.
 
 ## Publish to itch.io
 

@@ -20,9 +20,14 @@ const Economy = (() => {
   const debt = 4e9
   const prices = [
     0, 120, 800, 3500, 18000, 220000, 650000, 2100000, 12500000, 36000000, 95000000, 380000000, 950000000,
-    2100000000, 4200000000,
+    1900000000, 3700000000,
   ]
   const sizes = rows.map((_, i) => 30 + 6 * i)
+  // The first purchase of a new theme includes its first batch of tabs.
+  const refills = [
+    30, 90, 150, 300, 600, 950, 2400, 7400, 12000, 96000, 215000, 1800000, 3600000, 15000000, 34000000,
+  ]
+  const maxLevel = 5
   const costs = {
     edge: [1, 3, 6],
     press: [3, 5, 10, 16, 24],
@@ -69,20 +74,63 @@ const Economy = (() => {
       top: 0,
       done: 0,
       paid: 0,
-      cash: 0,
+      cash: refills[0],
       rt: 3 * f.purse,
       earned: 0,
       gems: 0,
       dry: 0,
       streak: 0,
       miss: 0,
-      boxes: rows.map(() => ({ count: 0, wins: 0, misses: 0, pot: 0, last: 0, clears: 0 })),
+      boxes: rows.map((_, i) => ({
+        count: sizes[i],
+        wins: 0,
+        misses: 0,
+        pot: 0,
+        last: 0,
+        clears: 0,
+        level: 1,
+        spent: 0,
+        gross: 0,
+      })),
     }
   }
   const rate = (s) => [0, 0.65, 1, 1.35, 1.7, 2][s.u.press] * (1 + 0.08 * s.f.speed)
-  const price = (s, i) => Math.ceil(prices[i] * (1 - 0.07 * s.u.sale))
+  const discounted = (s, n) => Math.ceil((n * (100 - 7 * s.u.sale)) / 100)
+  const refill = (s, i = s.i) => discounted(s, refills[i])
+  const remaining = (s, i = s.i) => sizes[i] - s.boxes[i].count
+  const price = (s, i) => (i > s.top ? discounted(s, prices[i]) : remaining(s, i) ? 0 : refill(s, i))
+  const levelCost = (s, i = s.i) => (s.boxes[i].level < maxLevel ? s.boxes[i].level : 0)
+  function levelUp(s, i = s.i) {
+    if (!Number.isInteger(i) || i < 0 || i > s.top) return false
+    const cost = levelCost(s, i)
+    if (!cost || s.rt < cost) return false
+    s.rt -= cost
+    s.boxes[i].level++
+    return true
+  }
+  // Each level converts four percentage points of misses to wins on this theme alone.
+  function weight(s, i, k) {
+    const { u, f } = s
+    const rig = k === 0 ? 25 * u.luck + 12 * f.charm : k === 1 ? 11 * u.weight : k === 2 ? 6 * u.weight : 0
+    const local = [18, 14, 8, 0, 0][k] * (s.boxes[i].level - 1)
+    return rows[i][2][k] + rig + local
+  }
+  function matchChance(s, i = s.i) {
+    return rows[i][2].reduce((sum, _, k) => sum + weight(s, i, k), 0) / 10
+  }
+  // Only available when there are no tabs in stock and no affordable boxes.
+  function scrapValue(s) {
+    if (s.cash >= refill(s, 0) || s.boxes.some((_, i) => remaining(s, i) > 0)) return 0
+    return Math.min(5, refill(s, 0) - s.cash)
+  }
+  function recycle(s) {
+    const earned = scrapValue(s)
+    s.cash += earned
+    return earned
+  }
   const drop = (s) => 0.001 + 0.00005 * s.i + 0.00009 * s.u.gem + 0.00007 * s.f.magnet
   function pay(s, x) {
+    if (!(x > 0)) return 0
     x = Math.min(Math.floor(x), debt - s.paid, s.cash)
     s.cash -= x
     s.paid += x
@@ -92,27 +140,40 @@ const Economy = (() => {
     }
     return x
   }
+  function autoPay(s, total) {
+    const final = s.top === 14
+    // Once the last box is cleared, the final payment can use the reserve.
+    const reserve = final && s.boxes[14].clears && s.cash >= debt - s.paid ? 0 : refill(s)
+    const spare = Math.max(0, s.cash - reserve)
+    return pay(s, final ? spare : Math.min(spare, total / 5))
+  }
   function open(s, i) {
-    if (i < 0 || i >= rows.length || i > s.top + 1) return false
-    if (i > s.top) {
-      let p = price(s, i)
-      if (s.cash < p) return false
-      s.cash -= p
-      s.top = i
+    if (!Number.isInteger(i) || i < 0 || i >= rows.length || i > s.top + 1) return false
+    const cost = price(s, i)
+    if (s.cash < cost) return false
+    if (cost) {
+      s.cash -= cost
+      Object.assign(s.boxes[i], { count: 0, spent: cost, gross: 0 })
+      s.top = Math.max(i, s.top)
     }
+    if (s.i !== i) s.streak = s.miss = 0
     s.i = i
-    s.streak = s.miss = 0
     return true
   }
+  function restock(s) {
+    if (remaining(s)) return false
+    if (s.i === s.top && open(s, s.i + 1)) return true
+    return open(s, s.i)
+  }
   function draw(s, rng = Math.random) {
+    if (!remaining(s)) return null
     const { u, f, i } = s,
       b = s.boxes[i],
-      [unit, p, w] = rows[i]
+      [unit, p] = rows[i]
     function roll() {
       let r = rng() * 1000
       for (let k = 0; k < 5; k++) {
-        r -=
-          w[k] + (k === 0 ? 25 * u.luck + 12 * f.charm : k === 1 ? 11 * u.weight : k === 2 ? 6 * u.weight : 0)
+        r -= weight(s, i, k)
         if (r < 0) return k
       }
       return -1
@@ -183,7 +244,6 @@ const Economy = (() => {
     }
     const complete = ++b.count === sizes[i]
     if (complete) {
-      b.count = 0
       b.clears++
     }
     const base =
@@ -196,6 +256,7 @@ const Economy = (() => {
       s.gems++
       s.dry = 0
     }
+    b.gross += win + bonus
     s.cash += win + bonus
     s.done++
     return { k, win, bonus, gem, complete, m, tag }
@@ -204,6 +265,18 @@ const Economy = (() => {
     rows,
     debt,
     prices,
+    refills,
+    refill,
+    remaining,
+    weight,
+    matchChance,
+    levelCost,
+    levelUp,
+    maxLevel,
+    scrapValue,
+    recycle,
+    autoPay,
+    restock,
     sizes,
     costs,
     tree,
