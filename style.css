@@ -366,6 +366,7 @@ main.wrap {
   inset: 0;
 }
 .reel {
+  color: var(--ink);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -462,29 +463,63 @@ main.wrap {
   opacity: var(--moving, 0);
 }
 
+.strips[data-tabs='2'] .strip {
+  height: 21.7cqw;
+}
+.strips[data-tabs='4'] .strip {
+  height: 10cqw;
+}
+.strips[data-tabs='4'] .handle {
+  height: 7cqw;
+}
+.strips[data-tabs='4'] .reel svg {
+  width: 8.5cqw;
+  height: 8.5cqw;
+}
 .prizes {
-  display: flex;
-  align-items: center;
-  justify-content: space-evenly;
-  padding: 2.25cqw 1.2cqw;
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr)) 6cqw;
+  padding: 1.8cqw 1.2cqw;
+  align-items: start;
 }
 .prize {
-  gap: 0.6cqw;
-  font-size: 3cqw;
+  flex-direction: column;
+  gap: 0.55cqw;
+  font-size: 2.85cqw;
   font-weight: 800;
+  line-height: 1.08;
+  white-space: nowrap;
+}
+.prize b {
+  letter-spacing: -0.03em;
+}
+.prize .longPrize {
+  font-size: 2.65cqw;
+  line-height: 1.2;
+}
+.prize small,
+.guarantee {
+  font-size: 2.48cqw;
+  color: #ffe3a0;
+}
+.guarantee {
+  grid-column: 1/-1;
+  text-align: center;
+  padding-top: 1.3cqw;
 }
 .prize svg {
-  width: 5.7cqw;
-  height: 5.7cqw;
+  width: 5.5cqw;
+  height: 5.5cqw;
   filter: drop-shadow(0 0.2cqw 0.15cqw #0f251e);
 }
 .prizes button {
-  width: 5.4cqw;
-  height: 5.4cqw;
+  align-self: center;
+  width: 6cqw;
+  height: 7cqw;
 }
 .prizes button svg {
-  width: 4.2cqw;
-  height: 4.2cqw;
+  width: 4.7cqw;
+  height: 4.7cqw;
 }
 #hint {
   margin: 30px 0 13px;
@@ -1055,6 +1090,15 @@ dialog::backdrop {
   .banner {
     height: 25cqw;
   }
+  .strips[data-tabs='2'] .strip {
+    height: 25.65cqw;
+  }
+  .strips[data-tabs='4'] .strip {
+    height: max(40px, 11.775cqw);
+  }
+  .prize small {
+    font-size: 2.9cqw;
+  }
   .strip {
     height: 16.4cqw;
   }
@@ -1068,7 +1112,7 @@ dialog::backdrop {
     padding: 2.7cqw 0;
   }
   .prize {
-    font-size: 3.3cqw;
+    font-size: 3.05cqw;
   }
   .prize svg {
     width: 6cqw;
@@ -1150,22 +1194,6 @@ dialog::backdrop {
 .revealed .fold {
   display: none;
 }
-#prizes.dense .prize {
-  flex-direction: column;
-  line-height: 1.05;
-  gap: 0.25cqw;
-  font-size: 2.55cqw;
-}
-#prizes.dense {
-  padding: 1.15cqw 0.1cqw;
-}
-#prizes.dense .prize svg {
-  width: 5cqw;
-  height: 5cqw;
-}
-#prizes.dense button {
-  margin: 0 0.65cqw;
-}
 #content .big svg {
   margin: auto;
 }
@@ -1237,13 +1265,6 @@ dialog::backdrop {
   .float.jack {
     font-size: 26px;
   }
-  #prizes.dense .prize {
-    font-size: 3cqw;
-  }
-  #prizes.dense .prize svg {
-    height: 6cqw;
-    width: 6cqw;
-  }
 }
 @media (max-width: 435px) {
   #special:not(:empty) ~ button {
@@ -1263,7 +1284,7 @@ dialog::backdrop {
   justify-content: center;
   gap: 1.55cqw;
   text-align: center;
-  height: 45.1cqw;
+  min-height: 45.1cqw;
   color: var(--ink);
   background: linear-gradient(#fffce9, #faedce);
   border-radius: 1.6cqw;
@@ -1273,10 +1294,79 @@ dialog::backdrop {
   padding: 2.4cqw;
   font-size: clamp(13px, 2.75cqw, 18px);
 }
-.checkout > svg {
-  width: 10cqw;
-  height: 10cqw;
+
+.packSizes {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  width: 100%;
+  gap: 2%;
 }
+.packSizes button {
+  flex-direction: column;
+  gap: 1px;
+  padding: 6px 1px;
+  border: 1px solid #ccb88f;
+  border-radius: 9px;
+  color: var(--green);
+  background: #fffaeb;
+  line-height: 1.2;
+  box-shadow: 0 2px 0 #bda572;
+}
+.packSizes button[aria-pressed='true'] {
+  background: var(--green);
+  border-color: var(--green);
+  color: #fff9df;
+  box-shadow: 0 2px 0 #143f30;
+}
+.packSizes small {
+  font-weight: 600;
+}
+.packSizes button[aria-pressed='true'] small {
+  color: #ffdb8d;
+}
+.checkout .packSizes {
+  width: 94%;
+  font-size: 3.05cqw;
+}
+.checkout .packSizes button {
+  padding: 1cqw 0;
+}
+.checkout .packSizes strong {
+  font-size: 2.75cqw;
+}
+.shopChoices {
+  position: sticky;
+  top: -26px;
+  background: var(--paper);
+  padding-top: 10px;
+  z-index: 1;
+}
+.checkout h3 {
+  display: flex;
+  align-items: center;
+  gap: 1.4cqw;
+}
+.checkout h3 svg {
+  width: 6cqw;
+  height: 6cqw;
+}
+@media (max-width: 520px) {
+  .shopChoices {
+    top: -20px;
+    font-size: 14px;
+  }
+  .checkout .packSizes {
+    width: 100%;
+    font-size: 3.65cqw;
+  }
+  .checkout .packSizes strong {
+    font-size: 3.02cqw;
+  }
+  .checkout .packSizes button {
+    padding: 1.5cqw 0;
+  }
+}
+
 .checkout h3 {
   font-size: 5.6cqw;
   color: var(--ink2);
@@ -1411,10 +1501,7 @@ dialog::backdrop {
     min-height: 53.4cqw;
     padding: 3cqw 4cqw;
   }
-  .checkout > svg {
-    width: 11cqw;
-    height: 11cqw;
-  }
+
   .checkout span {
     max-width: 94%;
   }

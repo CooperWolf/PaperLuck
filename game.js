@@ -47,7 +47,7 @@ const upgrades = {
   weight: ['star', 'Loaded ink', '+1.7% chance of mid-tier matches.'],
   pity: ['heart', 'Safety net', 'Win after 4, then 2 misses.'],
   combo: ['flame', 'Hot streak', '+8% per extra win, up to four.'],
-  bonus: ['seal', 'Box bonus', 'Earn a reward on every refill.'],
+  bonus: ['seal', 'Box bonus', 'Earn a reward for finishing each box.'],
   sale: ['ticket', 'Wholesale', '7% off new boxes and restocks.'],
   gem: ['gem', 'Gem finder', '+0.009% rebirth drop chance.'],
 }
@@ -63,7 +63,7 @@ const permanents = {
 const guide = E.guide
 function fresh() {
   return {
-    version: 2,
+    version: 3,
     s: E.start(),
     stats: { seconds: 0, tabs: 0, total: 0, best: 0, runs: 0 },
     victory: null,
@@ -100,15 +100,29 @@ function decode(raw) {
   // Previous saves already owned a batch for each unlocked theme.
   if (data.version === 1) {
     data.s.boxes.forEach((b, i) => {
-      if (i > data.s.top) b.count = E.sizes[i]
+      if (i > data.s.top) b.count = 30 + 6 * i
       Object.assign(b, { level: 1, spent: 0, gross: 0 })
     })
     data.version = 2
   }
+  if (data.version === 2) {
+    data.s.boxes.forEach((b, i) => {
+      // Keep every outstanding strip. Old saves only recorded the number opened.
+      const oldTabs = 30 + 6 * i
+      if (!Number.isInteger(b.count) || b.count < 0 || b.count > oldTabs) throw Error()
+      if (b.count === oldTabs) {
+        b.cards = 25
+        b.count = 75
+      } else b.cards = oldTabs / 3
+      b.faces = Array.from({ length: 4 }, (_, j) => (j < b.count % 3 ? 'old' : ''))
+    })
+    if (!data.s.done && data.s.cash === 30 && !data.s.paid && !E.remaining(data.s)) data.s.cash = E.refills[0]
+    data.version = 3
+  }
   const v = validate(data),
     s = v.s
   if (
-    v.version !== 2 ||
+    v.version !== 3 ||
     v.volume > 1 ||
     s.i > s.top ||
     s.top > 14 ||
@@ -130,8 +144,11 @@ function decode(raw) {
     s.boxes.some(
       (b, i) =>
         !Number.isInteger(b.count) ||
-        b.count > E.sizes[i] ||
-        (i > s.top && b.count !== E.sizes[i]) ||
+        (!E.packs.includes(b.cards) && b.cards !== 10 + i * 2) ||
+        b.count > E.capacity(b) ||
+        (i > s.top && b.count !== E.capacity(b)) ||
+        b.faces.some((face, j) => face && (j >= E.card(s, i).tabs || !/^(old|[0-4]{3})$/.test(face))) ||
+        b.faces.filter(Boolean).length !== E.card(s, i).used ||
         !Number.isInteger(b.level) ||
         b.level < 1 ||
         b.level > E.maxLevel,
@@ -237,64 +254,113 @@ function basePrize(k) {
   const [unit, p] = E.rows[s.i]
   return Math.round(unit * p[k] * E.power(s.bank) * (1 + 0.25 * s.u.value) * (1 + 0.12 * s.f.ink))
 }
+let offer = 25
+function sizeChoices(priced = false) {
+  return `<div class="packSizes" role="group" aria-label="Box size">${E.packs
+    .map(
+      (n) =>
+        `<button data-go="size-${n}" aria-pressed="${offer === n}">
+      <b>${n} cards</b>
+      ${priced ? '<strong>' + money(E.refill(s, s.i, n)) + '</strong>' : ''}
+      <small>${E.savings[n] ? 'Save ' + E.savings[n] + '%' : 'Standard'}</small>
+     </button>`,
+    )
+    .join('')}</div>`
+}
 function checkout() {
   const i = s.i,
     b = s.boxes[i],
-    cost = E.refill(s),
+    cost = E.refill(s, i, offer),
     scrap = E.scrapValue(s)
   const first = !b.clears
   const result = b.spent
     ? 'Won ' + money(b.gross) + ' · Spent ' + money(b.spent)
     : 'Won since update ' + money(b.gross)
-  const buy = btn(
-    'open-' + i,
-    (first ? 'Buy box' : 'Buy again') + ' · ' + money(cost),
-    'primary',
-    s.cash < cost,
-  )
-  const other = btn('boxes', line('grid', 17) + ' Boxes', 'secondary')
-  const primary = scrap ? btn('recycle', 'Sort scraps +' + money(scrap), 'primary') : buy
+  const primary = scrap
+    ? btn('recycle', 'Sort scraps +' + money(scrap), 'primary')
+    : btn('open-' + i, (first ? 'Buy box' : 'Buy again') + ' · ' + money(cost), 'primary', s.cash < cost)
   return `<div class="checkout">
-  ${icon(first ? 'box' : 'seal', 54)}
-  <h3>${first ? 'Your first box' : 'Box complete'}</h3>
-  <span>${first ? E.sizes[i] + ' tabs · Match three symbols to win' : result}</span>
-  <div class="actions">${primary}${first && !scrap ? '' : other}</div>
-  </div>`
+   <h3>${icon(first ? 'box' : 'seal', 32)}${first ? 'Choose your box' : 'Box complete'}</h3>
+   <span>${first ? 'Each card has 2–4 tabs. Peel them all to finish it.' : result}</span>
+   ${sizeChoices(true)}
+   <div class="actions">${primary}${first && !scrap ? '' : btn('boxes', line('grid', 17) + ' Boxes', 'secondary')}</div>
+ </div>`
 }
 function makeCard() {
+  clearTimeout(queued)
   const t = themes[s.i],
     card = $('card')
+  offer = E.packOf(s)
   card.style.setProperty('--ink2', t.ink)
   card.innerHTML = `<div class="frame"><div class="banner">${panorama(s.i)}<h2>${t.name}</h2></div>
- <div class="match"><span>✦</span> Match 3 to win <span>✦</span></div>
- <div class="strips">${
-   !E.remaining(s)
-     ? '<div id="checkoutBody"></div>'
-     : repeat(
-         3,
-         (
-           j,
-         ) => `<div class="strip" role="button" aria-label="Peel strip ${j + 1}" tabindex="0"><div class="reel"></div>
- <div class="cover"><div class="motif">${repeat(9, () => icon(t.symbols[0]))}</div><div class="perfs"></div><span class="handle"><svg viewBox="0 0 40 40" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"><path d="m10 10 10 10-10 10m11-20 10 10-10 10"/></svg></span><b>PULL</b>${line('arrow')}<div class="dots"></div><div class="fold"></div></div></div>`,
-       )
- }</div>
- <div class="prizes" id="prizes"></div></div>`
-  renderPrizes()
-}
-function renderPrizes() {
-  $('prizes').classList.toggle('dense', basePrize(4) >= 10000 || basePrize(0) >= 100)
-  $('prizes').innerHTML =
-    themes[s.i].symbols
-      .map((k, j) => `<span class="prize">${icon(k)}${compact(basePrize(j))}</span>`)
-      .join('') + btn('odds', line('info'), 'odds')
-  $('prizes').lastElementChild.setAttribute('aria-label', 'Prizes, odds and box rule')
+  <div class="match"><span>✦</span> Match 3 to win <span>✦</span></div>
+  <div class="strips" id="strips"></div>
+  <div class="prizes" id="prizes"></div></div>`
+  newCard()
 }
 function newCard() {
-  document.querySelectorAll('.strip').forEach((el) => {
-    el.className = 'strip'
-    el.removeAttribute('style')
-    el.firstChild.replaceChildren()
+  const t = themes[s.i],
+    b = s.boxes[s.i],
+    { tabs } = E.card(s),
+    strips = $('strips')
+  if (!E.remaining(s)) {
+    strips.innerHTML = '<div id="checkoutBody"></div>'
+    return
+  }
+  strips.dataset.tabs = tabs
+  strips.innerHTML = repeat(
+    tabs,
+    (
+      j,
+    ) => `<div class="strip" data-index="${j}" role="button" aria-label="Peel strip ${j + 1}" tabindex="0"><div class="reel"></div>
+ <div class="cover"><div class="motif">${repeat(9, () => icon(t.symbols[0]))}</div><div class="perfs"></div><span class="handle"><svg viewBox="0 0 40 40" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"><path d="m10 10 10 10-10 10m11-20 10 10-10 10"/></svg></span><b>PULL</b>${line('arrow')}<div class="dots"></div><div class="fold"></div></div></div>`,
+  )
+  b.faces.forEach((face, j) => {
+    if (!face) return
+    const el = strips.children[j]
+    markRevealed(el)
+    if (face === 'old') el.firstChild.textContent = 'Already peeled'
+    else {
+      paint(el, { symbols: face.split('').map(Number) })
+      if (face[0] === face[1] && face[1] === face[2]) el.classList.add('win')
+    }
   })
+}
+function markRevealed(el) {
+  el.classList.add('revealed')
+  el.tabIndex = -1
+  el.setAttribute('aria-disabled', 'true')
+  el.setAttribute('aria-label', 'Peeled strip')
+}
+function percent(chance) {
+  return Number((chance * 100).toFixed(2)) + '%'
+}
+function renderPrizes() {
+  const odds = E.nextOdds(s),
+    symbols = themes[s.i].symbols
+  const slots = odds
+    .map((entries, j) => {
+      const miss = j === 5
+      const name = miss ? 'No win' : symbols[j]
+      const detail = entries.map(({ amount, chance }) => money(amount) + ' · ' + percent(chance)).join(' / ')
+      return `<span class="prize" title="${name} · ${detail}" aria-label="${name} · ${detail}">
+    ${miss ? line('close', 24) : icon(name)}
+    ${entries.map(({ amount, chance }) => `<b class="${!miss && compact(amount).length > 7 ? 'longPrize' : ''}">${miss ? 'No win' : compact(amount)}</b><small>${percent(chance)}</small>`).join('')}
+   </span>`
+    })
+    .join('')
+  const b = s.boxes[s.i]
+  const bonus = b.count + 1 === E.capacity(b) ? E.boxBonus(s) : 0
+  html(
+    'prizes',
+    slots +
+      '<button class="odds" data-go="odds" aria-label="Prizes, odds and box rule">' +
+      line('info') +
+      '</button>' +
+      (bonus
+        ? '<div class="guarantee">Plus ' + money(bonus) + ' for finishing the box, even on a miss</div>'
+        : ''),
+  )
 }
 function peek() {
   // Persist the PRNG position only on a committed tear.
@@ -320,7 +386,7 @@ function shopBuy(k, manual = true) {
   if (!cost || cost > s.rt) return false
   s.rt -= cost
   s.u[k]++
-  if (k === 'value') renderPrizes()
+
   if (manual) {
     audio.fx('buy')
     toast(upgrades[k][1] + ' • Level ' + s.u[k])
@@ -337,13 +403,18 @@ function finish(el, result, auto) {
   save.seed = state
   const { win, gem, complete, bonus, k, m, tag } = out,
     total = win + bonus
+  if (!out.cardComplete) {
+    const faces = s.boxes[s.i].faces
+    const pos = el ? Number(el.dataset.index) : faces.indexOf('')
+    faces[pos] = result.symbols.join('')
+  }
   const big = k >= 3 || m >= 3 || gem
   save.stats.tabs++
   save.stats.total += total
   save.stats.best = Math.max(save.stats.best, win)
-  if (speed <= 4) {
+  if (el) {
     paint(el, result)
-    el.classList.add('revealed')
+    markRevealed(el)
     el.style.removeProperty('--peel')
     if (win) el.classList.add('win')
     audio.fx('snap', auto)
@@ -363,11 +434,11 @@ function finish(el, result, auto) {
     if (!victoryReady() && save.order && s.u.order && E.restock(s)) {
       if (speed <= 4) {
         const cost = s.boxes[s.i].spent
-        toast('Won ' + compact(gross) + ' · Bought ' + themes[s.i].name + ' for ' + compact(cost))
+        toast('Won ' + compact(gross) + ' · Bought ' + s.boxes[s.i].cards + ' cards for ' + compact(cost))
         audio.fx('buy')
       }
     }
-    if (speed <= 4 || i !== s.i || !E.remaining(s)) makeCard()
+    if (el || i !== s.i || !E.remaining(s)) makeCard()
   }
   checkWin()
 }
@@ -388,7 +459,7 @@ function available() {
   return Array.from(document.querySelectorAll('.strip:not(.revealed)'))
 }
 function pull(el, auto = false, first = null) {
-  if (!el || dialog.open || !E.remaining(s)) return
+  if (!el || dialog.open || !E.remaining(s) || el.classList.contains('revealed')) return
   const batch = auto ? 1 : 1 + s.u.tray
   const stack = [el, ...available().filter((x) => x !== el)].slice(0, batch)
   for (let j = 0; j < stack.length; j++) {
@@ -407,7 +478,7 @@ function pull(el, auto = false, first = null) {
       if (el.isConnected) newCard()
     }, delay / speed)
   }
-  if (speed <= 4) render()
+  render()
 }
 function cancel() {
   if (!drag) return
@@ -545,7 +616,7 @@ function special() {
     'Wild waves',
     '25% triple',
     (b.misses % 3) + ' / 3 misses',
-    'Express in ' + (b.count < 50 ? 50 - b.count : 50 + E.sizes[i] - b.count),
+    'Express in ' + (50 - (b.count % 50)),
     'Double in ' + (7 - (b.count % 7)),
     '20% echo',
     'Pot +' + compact(b.pot * basePrize(0)),
@@ -558,7 +629,7 @@ function special() {
   ][i]
   html(
     'special',
-    s.done
+    s.done && E.remaining(s)
       ? icon(
           [
             'seal',
@@ -588,6 +659,7 @@ function special() {
 }
 function render() {
   special()
+  renderPrizes()
   put('cash', compact(s.cash))
   $('cash').title = money(s.cash)
   put('tokens', s.rt)
@@ -607,10 +679,11 @@ function render() {
   )
   put('pay', next ? 'Pay debt' : save.endless ? 'Endless mode' : 'Final goal')
   html('number', `Box ${String(s.i + 1).padStart(2, 0)} <small>/ 15</small>`)
-  const left = E.remaining(s)
+  const left = E.remaining(s),
+    b = s.boxes[s.i]
   html(
     'remaining',
-    `<div class="ticks">${repeat(14, (j) => '<b class="' + (j >= (14 * left) / E.sizes[s.i] ? 'off' : '') + '"></b>')}</div>${left ? left + ' tabs left' : s.boxes[s.i].clears ? 'Empty' : 'Ready to buy'}`,
+    `<div class="ticks">${repeat(14, (j) => '<b class="' + (j >= (14 * left) / b.cards ? 'off' : '') + '"></b>')}</div>${left ? left + ' / ' + b.cards + ' cards left' : s.boxes[s.i].clears ? 'Empty' : 'Ready to buy'}`,
   )
   let hint = line('hand', 24) + ' Drag each tab to the right ' + line('arrow', 20)
   if (s.u.tap) hint = line('hand') + ' Tap a tab to peel it'
@@ -629,15 +702,21 @@ function render() {
     hint = s.boxes[14].clears
       ? 'Final box cleared · Pay off your debt!'
       : 'Clear Fortune Falls and pay off your debt'
+  if (left && E.card(s).used && !(s.u.press && save.press)) {
+    const { tabs, used } = E.card(s)
+    hint = line('hand', 22) + ' Finish this card · ' + used + ' of ' + tabs + ' tabs peeled'
+  }
   if (!left) {
     // The price and recovery option can change from payments or Wholesale.
     html('checkoutBody', checkout())
     hint = E.scrapValue(s)
-      ? 'Sort scraps to afford a ' + money(E.refill(s, 0)) + ' starter box.'
-      : s.cash < E.refill(s)
-        ? btn('boxes', 'Choose a cheaper box or resume one →')
+      ? 'Sort scraps to afford a ' + money(E.refill(s, 0, 25)) + ' starter box.'
+      : s.cash < E.refill(s, s.i, offer)
+        ? s.cash >= E.refill(s, s.i, 25)
+          ? 'Choose a smaller box or save up for this size'
+          : btn('boxes', 'Choose a cheaper box or resume one →')
         : s.boxes[s.i].clears
-          ? E.sizes[s.i] + ' tabs per box · Buy a new batch to keep playing'
+          ? 'Choose a size to restock ' + themes[s.i].name
           : 'Buy your first box, then drag the tabs to play'
     if (s.top < 14 && s.cash >= E.price(s, s.top + 1))
       hint = btn('boxes', 'New box available! ' + themes[s.top + 1].name + ' →')
@@ -652,13 +731,15 @@ function render() {
         s.boxes[s.i].level +
         ' · ' +
         E.matchChance(s).toFixed(1) +
-        '% match ' +
+        '% base ' +
         line('up', 15),
       'levelLink',
     ) +
-      '<span>Restock <b>' +
-      money(E.refill(s)) +
-      '</b></span>',
+      (left
+        ? '<span>Refill · ' + E.packOf(s) + ' cards <b>' + money(E.refill(s)) + '</b></span>'
+        : '<span><b>' +
+          (E.refill(s, s.i, offer) / offer).toLocaleString('en-US', { style: 'currency', currency: 'USD' }) +
+          '</b> per card</span>'),
   )
   html(
     'tools',
@@ -706,35 +787,44 @@ function victory() {
   audio.fx('victory')
   burst(innerWidth / 2, innerHeight * 0.36, 100)
 }
-function boxes() {
+function boxes(keepPosition = false) {
+  const scroll = $('content').scrollTop
+  const midCard = E.card(s).used > 0
   modal(
     'Your boxes',
-    '<p>The first purchase unlocks a theme for this run. Resume partly used boxes at no charge.</p>' +
+    (midCard
+      ? '<p class="lowCash">Finish your current card before switching boxes.</p>'
+      : '<p>Choose a size for new purchases. Each theme has a one-time unlock fee. Resume unfinished boxes for free.</p>') +
+      '<div class="shopChoices">' +
+      sizeChoices() +
       stat('Cash', money(s.cash)) +
+      '</div>' +
       themes
         .map((t, i) => {
           const locked = i > s.top + 1,
-            cost = E.price(s, i),
-            left = E.remaining(s, i)
+            left = E.remaining(s, i),
+            cost = E.price(s, i, offer)
           const current = i === s.i && left
           const action = locked ? line('lock', 16) : current ? 'Playing' : left ? 'Resume' : money(cost)
-          const info =
-            i > s.top
-              ? 'Unlock · ' + E.sizes[i] + ' tabs'
-              : 'Lv. ' + s.boxes[i].level + ' · ' + (left ? left + ' left' : E.sizes[i] + ' tabs')
+          const info = left
+            ? left + ' / ' + s.boxes[i].cards + ' cards left'
+            : (i > s.top ? 'Unlock + ' : 'Lv. ' + s.boxes[i].level + ' · ') + offer + ' cards'
+          const disabled = locked || current || midCard || cost > s.cash
           return btn(
             'open-' + i,
-            `<span class="tile" style="background:${t.light}">${icon(t.symbols[0], 32)}</span><span class="copy"><span class="title">${i + 1}. ${t.name}</span><span class="desc">${info}</span></span><span class="price ${!locked && !current && s.cash >= cost ? 'ready' : ''}">${action}</span>`,
+            `<span class="tile" style="background:${t.light}">${icon(t.symbols[0], 32)}</span><span class="copy"><span class="title">${i + 1}. ${t.name}</span><span class="desc">${info}</span></span><span class="price ${!disabled ? 'ready' : ''}">${action}</span>`,
             'row boxRow',
-            locked || current || cost > s.cash,
+            disabled,
           )
         })
         .join('') +
       (E.scrapValue(s) ? btn('recycle', 'Sort scraps +' + money(E.scrapValue(s)), 'primary') : ''),
   )
-  if (s.top > 3) $('content').scrollTop = (s.i - 1) * $('content').querySelector('.row').offsetHeight
+  if (keepPosition) $('content').scrollTop = scroll
+  else if (s.i > 3) $('content').scrollTop = (s.i - 1) * $('content').querySelector('.row').offsetHeight
 }
 function odds() {
+  const size = E.remaining(s) ? E.packOf(s) : offer
   const t = themes[s.i],
     b = s.boxes[s.i]
   const cost = E.levelCost(s)
@@ -744,7 +834,7 @@ function odds() {
     '',
     '',
     'Misses: ' + (b.misses % 3) + '/3',
-    'Express in ' + (b.count < 50 ? 50 - b.count : 50 + E.sizes[s.i] - b.count) + ' pulls',
+    'Express in ' + (50 - (b.count % 50)) + ' pulls',
     'Double in ' + (7 - (b.count % 7)) + ' pulls',
     '',
     'Pot: ' + money(b.pot * E.rows[s.i][0]) + ' before upgrades',
@@ -761,17 +851,18 @@ function odds() {
       (cost
         ? `<button class="primary" data-go="level" ${s.rt < cost ? 'disabled' : ''}>Level up to ${(E.matchChance(s) + 4).toFixed(1)}% · ${icon('coin', 22)} ${cost}</button><div class="fine">Applies only to ${t.name} until rebirth. You have ${s.rt} run tokens.</div>`
         : '<p>Maximum level for this run.</p>') +
-      `<p>${t.rule} ${current}</p><p class="fine">Match three identical symbols on one strip. Prizes and odds include upgrades, before special rules, streaks and the safety net.</p>` +
-      t.symbols
-        .map((k, j) =>
-          stat(
-            icon(k, 31) + k[0].toUpperCase() + k.slice(1),
-            (E.weight(s, s.i, j) / 10).toFixed(1) + '% · ' + money(basePrize(j)),
-          ),
-        )
+      `<p>${t.rule} ${E.remaining(s) ? current : ''}</p><p class="fine">Next tab odds include streaks, safety net and special rules. Box bonuses and gem drops are separate.</p>` +
+      E.nextOdds(s)
+        .map((entries, j) => {
+          const k = t.symbols[j]
+          return stat(
+            k ? icon(k, 31) + k[0].toUpperCase() + k.slice(1) : line('close', 25) + 'No win',
+            entries.map(({ amount, chance }) => percent(chance) + ' · ' + money(amount)).join('<br>'),
+          )
+        })
         .join('') +
-      stat('Replacement box', money(E.refill(s))) +
-      stat('Gem drop', (E.drop(s) * 100).toFixed(3) + '%') +
+      stat('Replacement · ' + size + ' cards', money(E.refill(s, s.i, size))) +
+      stat('Gem drop', s.dry >= 739 ? '100%' : (E.drop(s) * 100).toFixed(3) + '%') +
       btn('boxes', 'Browse boxes', 'primary'),
   )
 }
@@ -829,7 +920,7 @@ function paymentEstimate() {
   }
   const preview = { cash: s.cash, paid: s.paid, rt: s.rt, earned: s.earned }
   E.pay(preview, x)
-  const reserve = E.refill(s)
+  const reserve = E.remaining(s) ? E.refill(s) : E.refill(s, s.i, offer)
   $('estimate').innerHTML =
     stat('Cash after payment', money(preview.cash)) +
     stat('Run tokens earned', '+' + (preview.rt - s.rt)) +
@@ -841,7 +932,7 @@ function paymentEstimate() {
 function goal() {
   modal(
     'How to win',
-    `<p>You owe ${money(E.debt)}. Peel tabs, match three symbols on a strip, and use your cash to open better boxes. Each fresh box costs cash. Spend run tokens on a box’s level to improve its odds. If you run out of tabs and cash, sort scraps for starter money.</p>
+    `<p>You owe ${money(E.debt)}. Peel tabs, match three symbols on a strip, and use your cash to open better boxes. Each box contains 25, 50 or 100 cards. Peel all 2–4 tabs on a card before moving on. Larger sizes save 5% or 10% on cards. Box runner repeats your size or unlocks the next theme with 25 cards. Spend run tokens on a box’s level to improve its odds. If you run out of tabs and cash, sort scraps for starter money.</p>
  <p>Pay down debt to earn run tokens. Your first tokens can buy an auto-peeler. Turn on auto-upgrades under the ticket to let it shop for you.</p>
  <p>When progress slows, rebirth to bank rare gems and spend skill points in Forever. Aim for 10 gems on your first run.</p>
  ${stat('Box 15 cleared', s.boxes[14].clears ? 'Yes' : 'No')}${stat('Debt paid', money(s.paid))}${btn('close', 'Back to the desk', 'primary')}`,
@@ -967,13 +1058,20 @@ function command(id) {
     case 'recycle':
       if (E.recycle(s)) {
         audio.fx('pay')
+        offer = 25
         if (dialog.open) boxes()
         else if (!E.scrapValue(s) && s.i !== 0) boxes()
       }
       break
+    case 'size':
+      if (E.packs.includes(+key)) {
+        offer = +key
+        if (dialog.open) boxes(true)
+      }
+      break
     case 'open': {
-      const cost = E.price(s, +key)
-      if (E.open(s, +key)) {
+      const cost = E.price(s, +key, offer)
+      if (E.open(s, +key, offer)) {
         dialog.close()
         makeCard()
         autoClock = 0
@@ -1002,7 +1100,6 @@ function command(id) {
         if (key === 'binder') s.u.order = s.u.split = 1
         if (key === 'purse') s.rt += 3
         if (save.guide) guideBuy()
-        renderPrizes()
       }
       break
     }
@@ -1089,7 +1186,7 @@ function command(id) {
       break
     case 'finish':
       s.top = s.i = 14
-      s.boxes[14].count = 0
+      Object.assign(s.boxes[14], { count: 0, cards: 25, faces: ['', '', '', ''] })
       dialog.close()
       makeCard()
       break
@@ -1130,6 +1227,7 @@ function tick(now) {
             finish(null, peek(), true)
             autoClock--
           }
+          if (E.remaining(s)) newCard()
           render()
         } else if (available().length) {
           autoClock = Math.min(1, autoClock - 1)

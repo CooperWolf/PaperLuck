@@ -111,7 +111,7 @@ const themes = [
     '#f7bb65',
     'rail',
     'ticket bell leaf flame coin',
-    'The 50th tab of every box pays at least the flame prize.',
+    'Every 50th tab in a box pays at least the flame prize.',
   ],
   [
     'Honey Hills',

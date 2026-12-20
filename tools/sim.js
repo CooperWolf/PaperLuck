@@ -15,7 +15,7 @@ function samples(i, level, bank) {
   for (let j = 0; j < n; j++) {
     s.cash = E.refill(s, i)
     E.open(s, i)
-    for (let k = 0; k < E.sizes[i]; k++) E.draw(s, rng)
+    for (let k = 0; k < E.capacity(s.boxes[i]); k++) E.draw(s, rng)
     gross += s.cash
     if (s.cash >= E.refill(s, i)) covered++
   }
@@ -40,6 +40,12 @@ const order = E.guide
 const forever = 'starter binder ink speed magnet ink purse speed magnet ink charm charm purse purse'.split(
   ' ',
 )
+// Prefer the largest affordable size up to the target, prioritizing a new theme.
+function refill(s, size) {
+  if (size === 25) return E.restock(s)
+  const buy = (i) => [100, 50, 25].some((n) => n <= size && E.open(s, i, n))
+  return (s.i === s.top && buy(s.i + 1)) || buy(s.i)
+}
 function sim(log, style) {
   let elapsed = 0,
     bank = 0,
@@ -79,9 +85,9 @@ function sim(log, style) {
       }
       if (complete) {
         const before = s.i
-        if (!E.restock(s)) {
+        if (!refill(s, style.size)) {
           while (E.recycle(s)) t += 1
-          for (let i = s.top; i >= 0; i--) if (E.open(s, i)) break
+          for (let i = s.top; i >= 0; i--) if (E.open(s, i, 25)) break
         }
         if (s.i > before) {
           arr.push(Math.round((t - prev) / 60))
@@ -120,13 +126,17 @@ function sim(log, style) {
   }
   return [99999, 8]
 }
-for (let style of [
+const strategies = [
   { min: 0.55, pause: 0, wait: 1 },
   { min: 0.55, pause: 0.04, wait: 1 },
   { min: 1, pause: 0, wait: 1.1 },
   { min: 0.45, pause: 0, wait: 0.95 },
   { min: 0.55, pause: 0, wait: 1, targets: [13, 31, 52] },
-]) {
-  let a = Array.from({ length: 50 }, (_, i) => sim(i === 0, style)).sort((a, b) => a[0] - b[0])
-  console.log(style, a[5], a[25], a[44])
-}
+]
+for (const size of [25, 50, 100])
+  for (const base of strategies) {
+    const style = { ...base, size }
+    let a = Array.from({ length: 50 }, (_, i) => sim(i === 0, style)).sort((a, b) => a[0] - b[0])
+    if (a.some(([minutes]) => minutes >= 99999)) throw Error('Unfinished campaign')
+    console.log('RESULT', JSON.stringify(style), a[5], a[25], a[44])
+  }

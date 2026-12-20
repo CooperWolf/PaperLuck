@@ -17,6 +17,22 @@ const fs = require('node:fs')
     const get = (expr) => page.evaluate(expr)
     const shot = (name) => page.screenshot({ path: 'tools/' + name + '.png' })
     assert.equal(await page.locator('.strip').count(), 0)
+    assert.deepEqual(await page.locator('.prize small').allTextContents(), [
+      '25.5%',
+      '13%',
+      '5.5%',
+      '1.7%',
+      '0.3%',
+      '54%',
+    ])
+    assert.match(await page.innerText('.prizes'), /No win/)
+    await go('size-100')
+    assert.ok(await page.isDisabled('[data-go="open-0"]'))
+    await get('s.cash=288;render()')
+    await go('open-0')
+    assert.equal(await get('s.cash'), 0)
+    assert.match(await page.innerText('#remaining'), /100 \/ 100 cards left/)
+    await get('restore(fresh())')
     await go('open-0')
     assert.equal(await get('s.cash'), 0)
     await get('save.seed=17')
@@ -57,20 +73,35 @@ const fs = require('node:fs')
     assert.equal(await get('save.stats.tabs'), 1)
     await page.reload()
     assert.equal(await get('save.stats.tabs'), 1)
+    assert.equal(await page.locator('.strip.revealed').count(), 1)
+    assert.match(await page.innerText('#remaining'), /25 \/ 25 cards left/)
+    await go('boxes')
+    assert.match(await page.innerText('#content'), /Finish your current card/)
+    assert.ok(await page.isDisabled('#content [data-go="open-1"]'))
+    await go('close')
     console.log('PASS drag, sound toggle, odds, export, reset, import, reload')
     await page.keyboard.press('Control+Shift+KeyD')
     await go('resources')
     await go('upgrade-press')
     await go('upgrade-tray')
     await go('upgrade-tap')
-    await page.locator('.strip').first().click()
+    await page.locator('.strip:not(.revealed)').first().click()
     assert.equal(await get('save.stats.tabs'), 3)
-    await page.waitForTimeout(1850)
-    assert.ok((await get('save.stats.tabs')) > 3)
+    assert.match(await page.innerText('#remaining'), /24 \/ 25 cards left/)
+    await page.waitForSelector('.strips[data-tabs="2"] .revealed')
+    await go('toggle-press')
+    if (await get('E.card(s).used')) await page.locator('.strip:not(.revealed)').first().click()
+    await page.waitForSelector('.strips[data-tabs="4"] .strip')
+    await shot('four')
+    assert.equal(await get('save.stats.tabs'), 5)
     await page.keyboard.press('Control+Shift+KeyD')
     await go('cash')
     await go('boxes')
+    await page.click('#content [data-go="size-50"]')
+    await shot('shop')
     await go('open-1')
+    assert.equal(await get('s.boxes[1].cards'), 50)
+    assert.equal(await get('s.boxes[1].spent'), 401)
     assert.equal(await get('s.i'), 1)
     await go('pay')
     await page.locator('#content .primary').click()
@@ -79,7 +110,7 @@ const fs = require('node:fs')
     await go('confirmRebirth')
     await go('restart')
     assert.equal(await get('s.bank'), 12)
-    assert.equal(await get('s.paid+s.top+s.rt+s.cash'), 30)
+    assert.equal(await get('s.paid+s.top+s.rt+s.cash'), 80)
     await go('skill-starter')
     await go('skill-binder')
     assert.equal(await get('save.sp'), 8)
@@ -119,8 +150,10 @@ const fs = require('node:fs')
     assert.equal(await get('s.rt'), 43)
     await go('close')
     await go('open-0')
-    await get('s.boxes[0].count=29;s.u.tap=1;s.u.tray=2;render()')
-    await page.locator('.strip').first().click()
+    await get(
+      's.boxes[0].count=74;s.boxes[0].faces=["old","old","",""];makeCard();s.u.tap=1;s.u.tray=2;render()',
+    )
+    await page.locator('.strip:not(.revealed)').first().click()
     assert.equal(await get('s.done'), 1)
     assert.equal(await page.locator('.strip').count(), 0)
     await shot('empty')
@@ -129,15 +162,15 @@ const fs = require('node:fs')
     assert.equal(await page.locator('.strip').count(), 0)
     const cash = await get('s.cash')
     await go('open-0')
-    assert.equal(await get('s.cash'), cash - 30)
-    await get('s.u.press=2;s.boxes[0].count=29;autoClock=1')
+    assert.equal(await get('s.cash'), cash - 80)
+    await get('s.u.press=2;s.boxes[0].count=74;s.boxes[0].faces=["old","old","",""];makeCard();autoClock=1')
     await page.waitForSelector('.checkout')
     await page.waitForTimeout(1200)
     assert.equal(await get('s.done'), 2)
     await go('pay')
     await go('preset-' + (await get('s.cash')))
     await go('amount')
-    for (let i = 0; i < 6; i++) await go('recycle')
+    for (let i = 0; i < 16; i++) await go('recycle')
     await go('open-0')
     assert.equal(await get('s.cash'), 0)
     // The receipt must use the finished box total even after a same-tier purchase.
@@ -145,8 +178,9 @@ const fs = require('node:fs')
       restore(fresh())
       E.open(s, 0)
       s.u.order = 1
-      s.cash = 45
-      s.boxes[0].count = 29
+      s.cash = 95
+      s.boxes[0].count = 74
+      s.boxes[0].faces = ['old', 'old', '', '']
       s.boxes[0].gross = 67
       save.seed = 17
       makeCard()
@@ -155,7 +189,7 @@ const fs = require('node:fs')
     })
     assert.equal(await get('s.cash'), 17)
     assert.equal(await get('s.boxes[0].gross'), 0)
-    assert.match(await page.innerText('#toasts'), /Won \$69 .*Bought Lucky Meadow for \$30/)
+    assert.match(await page.innerText('#toasts'), /Won \$69 .*Bought 25 cards for \$80/)
     const legacy = await page.evaluate(() => {
       const old = fresh()
       old.version = 1
@@ -170,8 +204,18 @@ const fs = require('node:fs')
       const migrated = decode(JSON.stringify(old))
       return [migrated.version, migrated.s.cash, E.remaining(migrated.s), E.remaining(migrated.s, 1)]
     })
-    assert.deepEqual(legacy, [2, 109, 21, 0])
-    console.log('PASS custom payments, upgrades, depletion, rescue, v1 migration')
+    assert.deepEqual(legacy, [3, 109, 7, 0])
+    assert.deepEqual(
+      await page.evaluate(() => {
+        const old = fresh()
+        old.version = 2
+        old.s.boxes.forEach((b, i) => (b.count = i ? 30 + 6 * i : 11))
+        restore(decode(JSON.stringify(old)))
+        return [E.remaining(s), available().length, document.querySelectorAll('.strip.revealed').length]
+      }),
+      [7, 1, 2],
+    )
+    console.log('PASS custom payments, upgrades, depletion, rescue, v1 and v2 migration')
     const campaigns = await page.evaluate(() => {
       restore(fresh())
       save.seed = 217

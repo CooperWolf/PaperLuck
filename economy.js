@@ -19,13 +19,33 @@ const Economy = (() => {
   ]
   const debt = 4e9
   const prices = [
-    0, 120, 800, 3500, 18000, 220000, 650000, 2100000, 12500000, 36000000, 95000000, 380000000, 950000000,
-    1900000000, 3700000000,
+    0, 230, 800, 3500, 18000, 220000, 650000, 2100000, 12500000, 36000000, 95000000, 380000000, 950000000,
+    2250000000, 4300000000,
   ]
-  const sizes = rows.map((_, i) => 30 + 6 * i)
-  // The first purchase of a new theme includes its first batch of tabs.
+  const packs = [25, 50, 100]
+  const savings = { 25: 0, 50: 5, 100: 10 }
+  // Each group of five cards has 15 tabs. Rotate the layout between groups.
+  const layouts = [
+    [3, 2, 4, 3, 3],
+    [3, 4, 2, 4, 2],
+    [2, 3, 4, 2, 4],
+    [4, 3, 2, 3, 3],
+  ]
+  const capacity = (b) => b.cards * 3
+  function card(s, i = s.i) {
+    const b = s.boxes[i]
+    // Partially played boxes from versions 1 and 2 retain their original three-tab cards.
+    if (!packs.includes(b.cards)) return { index: Math.floor(b.count / 3), tabs: 3, used: b.count % 3 }
+    const group = Math.floor(b.count / 15)
+    const layout = layouts[(i + group) % layouts.length]
+    let used = b.count % 15,
+      j = 0
+    while (used >= layout[j]) used -= layout[j++]
+    return { index: group * 5 + j, tabs: layout[j], used }
+  }
+  // Replacement prices per 25 cards. A new theme also has a one-time unlock fee.
   const refills = [
-    30, 90, 150, 300, 600, 950, 2400, 7400, 12000, 96000, 215000, 1800000, 3600000, 15000000, 34000000,
+    80, 190, 270, 470, 830, 1190, 2730, 7710, 11540, 85710, 179170, 1406250, 2647060, 10416670, 22368420,
   ]
   const maxLevel = 5
   const costs = {
@@ -81,8 +101,10 @@ const Economy = (() => {
       dry: 0,
       streak: 0,
       miss: 0,
-      boxes: rows.map((_, i) => ({
-        count: sizes[i],
+      boxes: rows.map(() => ({
+        cards: 25,
+        count: 75,
+        faces: ['', '', '', ''],
         wins: 0,
         misses: 0,
         pot: 0,
@@ -96,9 +118,16 @@ const Economy = (() => {
   }
   const rate = (s) => [0, 0.65, 1, 1.35, 1.7, 2][s.u.press] * (1 + 0.08 * s.f.speed)
   const discounted = (s, n) => Math.ceil((n * (100 - 7 * s.u.sale)) / 100)
-  const refill = (s, i = s.i) => discounted(s, refills[i])
-  const remaining = (s, i = s.i) => sizes[i] - s.boxes[i].count
-  const price = (s, i) => (i > s.top ? discounted(s, prices[i]) : remaining(s, i) ? 0 : refill(s, i))
+  const packOf = (s, i = s.i) => (packs.includes(s.boxes[i].cards) ? s.boxes[i].cards : 25)
+  const refill = (s, i = s.i, n = packOf(s, i)) =>
+    Math.round((discounted(s, refills[i]) * (n / 25) * (100 - savings[n])) / 100)
+  const remaining = (s, i = s.i) => s.boxes[i].cards - card(s, i).index
+  function price(s, i, n = packOf(s, i)) {
+    if (!packs.includes(n)) return Infinity
+    if (remaining(s, i)) return 0
+    const unlock = i > s.top ? discounted(s, prices[i] - refills[i]) : 0
+    return unlock + refill(s, i, n)
+  }
   const levelCost = (s, i = s.i) => (s.boxes[i].level < maxLevel ? s.boxes[i].level : 0)
   function levelUp(s, i = s.i) {
     if (!Number.isInteger(i) || i < 0 || i > s.top) return false
@@ -120,8 +149,8 @@ const Economy = (() => {
   }
   // Only available when there are no tabs in stock and no affordable boxes.
   function scrapValue(s) {
-    if (s.cash >= refill(s, 0) || s.boxes.some((_, i) => remaining(s, i) > 0)) return 0
-    return Math.min(5, refill(s, 0) - s.cash)
+    if (s.cash >= refill(s, 0, 25) || s.boxes.some((_, i) => remaining(s, i) > 0)) return 0
+    return Math.min(5, refill(s, 0, 25) - s.cash)
   }
   function recycle(s) {
     const earned = scrapValue(s)
@@ -147,13 +176,16 @@ const Economy = (() => {
     const spare = Math.max(0, s.cash - reserve)
     return pay(s, final ? spare : Math.min(spare, total / 5))
   }
-  function open(s, i) {
+  function open(s, i, n) {
     if (!Number.isInteger(i) || i < 0 || i >= rows.length || i > s.top + 1) return false
-    const cost = price(s, i)
+    if (s.i !== i && card(s).used) return false
+    n = n ?? packOf(s, i)
+    if (!packs.includes(n)) return false
+    const cost = price(s, i, n)
     if (s.cash < cost) return false
     if (cost) {
       s.cash -= cost
-      Object.assign(s.boxes[i], { count: 0, spent: cost, gross: 0 })
+      Object.assign(s.boxes[i], { cards: n, count: 0, spent: cost, gross: 0, faces: ['', '', '', ''] })
       s.top = Math.max(i, s.top)
     }
     if (s.i !== i) s.streak = s.miss = 0
@@ -165,23 +197,23 @@ const Economy = (() => {
     if (s.i === s.top && open(s, s.i + 1)) return true
     return open(s, s.i)
   }
-  function draw(s, rng = Math.random) {
-    if (!remaining(s)) return null
-    const { u, f, i } = s,
-      b = s.boxes[i],
-      [unit, p] = rows[i]
-    function roll() {
-      let r = rng() * 1000
-      for (let k = 0; k < 5; k++) {
-        r -= weight(s, i, k)
-        if (r < 0) return k
-      }
-      return -1
+  // Both the paytable and the sampler use this same decision tree. No previews consume RNG.
+  function roll(s, rng) {
+    let r = rng() * 1000
+    for (let k = 0; k < 5; k++) {
+      r -= weight(s, s.i, k)
+      if (r < 0) return k
     }
-    let k = roll(),
+    return -1
+  }
+  function branches(s, raw) {
+    const { i, u } = s,
+      b = s.boxes[i]
+    let k = raw,
       tag = '',
       extra = 0,
-      m = 1
+      m = 1,
+      mystery = false
     if (i === 12 && k < 0 && s.miss >= 2) {
       k = 1
       tag = 'Reversal'
@@ -190,67 +222,131 @@ const Economy = (() => {
       k = 0
       tag = 'Safety net'
     }
-    if (i === 2 && k < 0 && rng() < 1 / 6) {
-      k = 1
-      tag = 'Wild'
-    }
-    if (i === 4 && k < 0 && ++b.misses % 3 === 0) {
-      k = Math.floor(rng() * 3)
-      tag = 'Mystery'
+    if (i === 2 && k < 0)
+      return [
+        { k: 1, tag: 'Wild', p: 1 / 6 },
+        { k, p: 5 / 6 },
+      ]
+    if (i === 4 && k < 0) {
+      mystery = true
+      if (b.misses % 3 === 2) return [0, 1, 2].map((k) => ({ k, tag: 'Mystery', mystery, p: 1 / 3 }))
     }
     if (i === 5 && b.count % 50 === 49) {
       k = Math.max(k, 3)
       tag = 'Express'
     }
     if (i === 9 && k >= 0 && k < 2) {
-      k = Math.max(k, roll())
-      tag = 'Second pick'
+      const options = rows[i][2].map((_, j) => ({
+        k: Math.max(k, j),
+        tag: 'Second pick',
+        p: weight(s, i, j) / 1000,
+      }))
+      options.push({ k, tag: 'Second pick', p: 1 - matchChance(s) / 100 })
+      return options
     }
     if (k >= 0) {
-      b.wins++
-      s.streak++
-      s.miss = 0
-      if (!i && b.wins % 5 === 0) {
+      if (!i && b.wins % 5 === 4) {
         extra = 5
         tag = 'Five seals'
       }
-      if (i === 1 && s.streak > 1) m = 2
-      if (i === 3 && rng() < 0.25) m = 3
+      if (i === 1 && s.streak > 0) m = 2
+      if (i === 3)
+        return [
+          { k, m: 3, p: 0.25 },
+          { k, p: 0.75 },
+        ]
       if (i === 6 && b.count % 7 === 6) m = 2
-      if (i === 7 && b.last && rng() < 0.2) {
-        extra = b.last
-        tag = 'Echo'
-      }
+      if (i === 7 && b.last)
+        return [
+          { k, extra: b.last, tag: 'Echo', p: 0.2 },
+          { k, p: 0.8 },
+        ]
       if (i === 8 && k >= 3) {
         extra = b.pot
-        b.pot = 0
         tag = 'Pot'
       }
-      if (i === 10) m = 2 ** Math.min(2, s.streak - 1)
+      if (i === 10) m = 2 ** Math.min(2, s.streak)
       if (i === 11 && b.count % 3 === 2) {
         extra = 5
         tag = 'Moonlight'
       }
-      if (i === 13 && b.wins % 4 === 0) {
+      if (i === 13 && b.wins % 4 === 3) {
         k = Math.min(k + 1, 4)
         tag = 'Gilded'
       }
-      if (i === 14 && rng() < 0.1) m = 5
-      b.last = p[k]
+      if (i === 14)
+        return [
+          { k, m: 5, p: 0.1 },
+          { k, p: 0.9 },
+        ]
+    }
+    return [{ k, tag, extra, m, mystery, p: 1 }]
+  }
+  function multiplier(s) {
+    return rows[s.i][0] * power(s.bank) * (1 + 0.25 * s.u.value) * (1 + 0.12 * s.f.ink)
+  }
+  function payout(s, { k, m = 1, extra = 0 }) {
+    if (k < 0 || k >= 5) return 0
+    const base = (rows[s.i][1][k] * m + extra) * (1 + Math.min(4, s.streak) * s.u.combo * 0.08)
+    return Math.round(base * multiplier(s))
+  }
+  function boxBonus(s) {
+    return Math.round(capacity(s.boxes[s.i]) * 0.18 * s.u.bonus * multiplier(s))
+  }
+  function nextOdds(s) {
+    // At checkout, quote the first strip of a replacement, not the spent box.
+    const i = s.i
+    if (!remaining(s)) {
+      const boxes = s.boxes.slice()
+      boxes[i] = { ...boxes[i], count: 0, cards: packOf(s) }
+      s = { ...s, boxes }
+    }
+    const bySymbol = Array.from({ length: 6 }, () => new Map())
+    for (let raw = -1; raw < 5; raw++) {
+      const prob = raw < 0 ? 1 - matchChance(s) / 100 : weight(s, i, raw) / 1000
+      for (const option of branches(s, raw)) {
+        const table = bySymbol[option.k < 0 ? 5 : option.k],
+          amount = payout(s, option)
+        table.set(amount, (table.get(amount) || 0) + prob * option.p)
+      }
+    }
+    return bySymbol.map((table, k) => {
+      if (!table.size) table.set(payout(s, { k }), 0)
+      return [...table].sort(([a], [b]) => a - b).map(([amount, chance]) => ({ amount, chance }))
+    })
+  }
+  function draw(s, rng = Math.random) {
+    if (!remaining(s)) return null
+    const { i } = s,
+      b = s.boxes[i],
+      current = card(s)
+    const options = branches(s, roll(s, rng))
+    let r = options.length === 1 ? 0 : rng(),
+      choice = options[options.length - 1]
+    for (const option of options)
+      if ((r -= option.p) < 0) {
+        choice = option
+        break
+      }
+    const { k, tag = '', m = 1, mystery } = choice
+    const win = payout(s, choice)
+    if (mystery) b.misses++
+    if (k >= 0) {
+      b.wins++
+      s.streak++
+      s.miss = 0
+      if (i === 8 && k >= 3) b.pot = 0
+      b.last = rows[i][1][k]
     } else {
       s.streak = 0
       s.miss++
       if (i === 8) b.pot++
     }
-    const complete = ++b.count === sizes[i]
-    if (complete) {
-      b.clears++
-    }
-    const base =
-      (k < 0 ? 0 : p[k] * m + extra) * (1 + Math.min(4, Math.max(0, s.streak - 1)) * u.combo * 0.08)
-    const mult = unit * power(s.bank) * (1 + 0.25 * u.value) * (1 + 0.12 * f.ink)
-    const win = Math.round(base * mult)
-    const bonus = complete ? Math.round(sizes[i] * 0.18 * u.bonus * mult) : 0
+    const cardComplete = current.used + 1 === current.tabs
+    if (cardComplete) b.faces.fill('')
+    const complete = ++b.count === capacity(b)
+    if (complete) b.clears++
+    const bonus = complete ? boxBonus(s) : 0
     let gem = rng() < drop(s) || ++s.dry >= 740
     if (gem) {
       s.gems++
@@ -259,7 +355,7 @@ const Economy = (() => {
     b.gross += win + bonus
     s.cash += win + bonus
     s.done++
-    return { k, win, bonus, gem, complete, m, tag }
+    return { k, win, bonus, gem, cardComplete, complete, m, tag }
   }
   return {
     rows,
@@ -277,7 +373,13 @@ const Economy = (() => {
     recycle,
     autoPay,
     restock,
-    sizes,
+    packs,
+    savings,
+    packOf,
+    capacity,
+    card,
+    nextOdds,
+    boxBonus,
     costs,
     tree,
     guide,

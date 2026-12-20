@@ -55,7 +55,7 @@ assert.equal(E.draw(start(14), won).m, 5)
 console.log('PASS all 15 box mechanics')
 for (let i = 0; i < 15; i++) {
   s = start(i)
-  for (let j = 0; j < E.sizes[i]; j++) E.draw(s, miss)
+  for (let j = 0; j < E.capacity(s.boxes[i]); j++) E.draw(s, miss)
   assert.equal(s.boxes[i].clears, 1)
   assert.equal(E.remaining(s), 0)
   const empty = structuredClone(s)
@@ -78,12 +78,17 @@ assert.ok(E.open(s, 0))
 assert.equal(s.cash, 0)
 E.draw(s, won)
 s.cash = E.price(s, 1)
+assert.equal(E.remaining(s), 25)
+assert.equal(E.open(s, 1), false)
+E.draw(s, miss)
+assert.equal(E.open(s, 1), false)
+E.draw(s, miss)
 assert.ok(E.open(s, 1))
 assert.equal(s.cash, 0)
 assert.ok(E.open(s, 0))
-assert.equal(E.remaining(s), 29)
+assert.equal(E.remaining(s), 24)
 assert.ok(E.open(s, 1))
-assert.equal(E.remaining(s), 36)
+assert.equal(E.remaining(s), 25)
 assert.equal(E.levelUp(s), false)
 s.rt = 10
 const previous = E.matchChance(s)
@@ -96,18 +101,18 @@ assert.equal(E.draw(s, () => 0.6).k >= 0, true)
 assert.equal(E.draw(start(1), () => 0.6).k, -1)
 assert.equal(E.start().boxes[1].level, 1)
 s = start(0)
-s.boxes[0].count = E.sizes[0]
-s.cash = 50
+s.boxes[0].count = E.capacity(s.boxes[0])
+s.cash = 100
 assert.equal(E.autoPay(s, 500), 20)
-assert.equal(s.cash, 30)
+assert.equal(s.cash, 80)
 assert.ok(E.restock(s))
 assert.equal(s.cash, 0)
 assert.equal(E.restock(s), false)
-s.boxes[0].count = E.sizes[0]
-s.cash = 150
+s.boxes[0].count = E.capacity(s.boxes[0])
+s.cash = 310
 assert.ok(E.restock(s))
 assert.equal(s.i, 1)
-assert.equal(s.cash, 30)
+assert.equal(s.cash, 80)
 s = start(14)
 s.cash = E.debt + E.refill(s)
 assert.equal(E.autoPay(s, 10000), E.debt)
@@ -159,3 +164,79 @@ assert.equal(E.open(s, 3), false)
 console.log(
   'PASS paid restocks, levels, auto-pay reserve, zero-cash recovery, payment thresholds, drop guarantee, pity, unlock rules',
 )
+
+const approx = (a, b) => assert.ok(Math.abs(a - b) < 1e-10, a + ' vs ' + b)
+s = start(0)
+assert.deepEqual(
+  E.packs.map((n) => E.refill(s, 0, n)),
+  [80, 152, 288],
+)
+assert.deepEqual(
+  E.nextOdds(s).map((a) => a[0].chance),
+  [0.255, 0.13, 0.055, 0.017, 0.003, 0.54],
+)
+s.boxes[0].wins = 4
+assert.equal(E.nextOdds(s)[0][0].amount, 7)
+s.u.pity = 2
+s.miss = 2
+approx(E.nextOdds(s)[0][0].chance, 0.795)
+assert.deepEqual(E.nextOdds(s)[5], [{ amount: 0, chance: 0 }])
+s = start(2)
+approx(E.nextOdds(s)[1][0].chance, 0.11 + 0.583 / 6)
+s = start(3)
+assert.deepEqual(E.nextOdds(s)[0], [
+  { amount: 5, chance: 0.24 },
+  { amount: 15, chance: 0.08 },
+])
+s = start(5)
+s.boxes[5].count = 49
+approx(E.nextOdds(s)[3][0].chance, 0.995)
+assert.equal(E.nextOdds(s)[5][0].chance, 0)
+
+let seed = 282
+function random() {
+  seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0
+  return seed / 4294967296
+}
+for (let i = 0; i < 15; i++)
+  for (const n of E.packs) {
+    s = E.start()
+    s.top = Math.max(0, i - 1)
+    s.boxes[i].level = n === 25 ? 1 : 5
+    if (n > 25) Object.assign(s.u, { combo: 2, luck: 3, pity: 1, weight: 3, bonus: 2, sale: 3 })
+    const standard = E.refill(s, i, 25)
+    const price = E.price(s, i, n)
+    assert.equal(price - E.price(s, i, 25), E.refill(s, i, n) - standard)
+    assert.equal(E.refill(s, i, n), Math.round((((standard * n) / 25) * (100 - E.savings[n])) / 100))
+    s.cash = price
+    assert.equal(E.open(s, i, 27), false)
+    assert.ok(E.open(s, i, n))
+    assert.equal(s.cash, 0)
+    const counts = new Set()
+    let left = n
+    for (let j = 0; j < n * 3; j++) {
+      const { used, tabs } = E.card(s)
+      counts.add(tabs)
+      const odds = E.nextOdds(s)
+      approx(
+        odds.flat().reduce((tot, a) => tot + a.chance, 0),
+        1,
+      )
+      assert.ok(odds.flat().every((a) => Number.isFinite(a.amount) && a.chance >= 0))
+      const out = E.draw(s, random)
+      assert.ok(odds[out.k < 0 ? 5 : out.k].some((a) => a.amount === out.win && a.chance > 0))
+      assert.equal(out.cardComplete, used + 1 === tabs)
+      if (out.cardComplete) left--
+      assert.equal(E.remaining(s), left)
+      assert.equal(out.complete, left === 0)
+      assert.equal(out.bonus, left === 0 ? E.boxBonus(s) : 0)
+    }
+    assert.deepEqual([...counts].sort(), [2, 3, 4])
+    assert.equal(left, 0)
+    s.top = 14 // Runner should repeat the chosen size when there is no new theme to unlock.
+    s.cash = E.refill(s)
+    assert.ok(E.restock(s))
+    assert.equal(E.remaining(s), n)
+    assert.equal(s.cash, 0)
+  }
+console.log('PASS card completion, discounts, repeat purchases and next-tab probabilities for all 45 boxes')

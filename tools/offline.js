@@ -21,6 +21,7 @@ const assert = require('node:assert/strict')
       assert.equal(await page.evaluate(() => save.stats.tabs), 1)
       await page.reload()
       assert.equal(await page.evaluate(() => save.stats.tabs), 1)
+      assert.equal(await page.locator('.strip.revealed').count(), 1)
       console.log('Offline launch, drag and reload succeeded for ' + name)
       await page.close()
     }
