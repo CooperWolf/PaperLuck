@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#f7eedc">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Crect width='40' height='40' rx='9' fill='%23215b43'/%3E%3Cpath fill='%23f8ce6e' d='M20 4L24 14 36 16 27 24 30 36 20 30 10 36 13 24 4 16 16 14Z'/%3E%3C/svg%3E">
+<title>Paper Luck • Pull Tabs</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+ <div class="wrap">
+  <h1><span id="logo"></span>Paper Luck</h1>
+  <div class="balances">
+   <button data-go="stats" class="counter"><i data-art="cash"></i><span>Cash<b id="cash">$0</b></span></button>
+   <button data-go="tokens" class="counter"><i data-art="coin"></i><span>Run tokens<b id="tokens">0</b></span></button>
+   <button data-go="rebirth" class="counter"><i data-art="gem"></i><span>Rebirth tokens<b id="gems">0</b></span></button>
+  </div>
+  <div class="controls"><button data-go="sound" id="sound" aria-label="Mute audio"></button><button data-go="settings" aria-label="Settings" data-line="settings"></button></div>
+ </div>
+</header>
+<main class="wrap">
+ <section class="desk">
+  <div class="rail">
+   <i id="pack"></i><div class="boxinfo"><strong id="number"></strong><div id="remaining"></div></div>
+   <button id="special" data-go="odds"></button>
+   <button class="paper" aria-label="Boxes" data-go="boxes"><i data-line="grid"></i>Boxes</button>
+  </div>
+  <div id="pile"><div class="under"></div><div class="under second"></div><article id="card"></article></div>
+  <div id="hint"></div>
+  <div id="tools"></div>
+ </section>
+ <aside>
+  <section id="loan" class="note">
+    <div class="loanhead"><i data-art="book"></i>Debt remaining<button aria-label="How to win" data-go="goal" data-line="info"></button></div>
+    <div id="debt"></div>
+    <div class="meter" title="Progress toward the next run token"><div id="progress"></div></div>
+    <div class="payment"><button class="primary" id="pay" data-go="pay">Pay debt</button><button class="next" data-go="tokens" id="next"></button></div>
+  </section>
+  <section class="shop note">
+   <nav><button data-go="shop"><i data-line="up"></i>Upgrades</button><button data-go="tree"><i data-line="forever"></i>Forever</button><button data-go="rebirth"><i data-line="reset"></i>Rebirth</button></nav>
+   <div id="list"></div>
+  </section>
+ </aside>
+</main>
+<div id="toasts" role="status"></div>
+<canvas id="confetti"></canvas>
+<dialog id="dialog"><div id="content"></div></dialog>
+<script src="economy.js"></script><script src="art.js"></script><script src="sound.js"></script><script src="game.js"></script>
+</body>
+</html>
