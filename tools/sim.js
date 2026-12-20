@@ -4,25 +4,27 @@ function rng() {
   seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0
   return seed / 4294967296
 }
-// Measure gross prizes against the replacement price. The first unlock also buys access to the tier.
-function samples(i, level, bank) {
+// Measure gross prizes against the replacement price. Unlocks are paid separately once per theme per run.
+const banks = [0, 0, 0, 0, 0, 0, 0, 10, 10, 24, 24, 40, 40, 52, 52]
+function samples(i, level, bank, size = 25) {
   const s = E.start(undefined, bank)
   s.top = i
   s.boxes[i].level = level
+  const price = E.refill(s, i, size)
   let covered = 0,
     gross = 0
   const n = 10000
   for (let j = 0; j < n; j++) {
-    s.cash = E.refill(s, i)
-    E.open(s, i)
+    s.cash = price
+    if (!E.open(s, i, size)) throw Error('Sample purchase failed')
     for (let k = 0; k < E.capacity(s.boxes[i]); k++) E.draw(s, rng)
     gross += s.cash
-    if (s.cash >= E.refill(s, i)) covered++
+    if (s.cash >= price) covered++
   }
   return [Math.round(gross / n), ((100 * covered) / n).toFixed(1) + '%']
 }
 for (let i = 0; i < 15; i++) {
-  const bank = [0, 0, 0, 0, 0, 0, 0, 10, 10, 24, 24, 40, 40, 52, 52][i]
+  const bank = banks[i]
   console.log(
     'Box',
     i + 1,
@@ -178,3 +180,13 @@ console.log(
   recovery[5000],
   recovery[8999],
 )
+
+// Keep these additional draws after the campaign tests so the original seeds stay comparable.
+for (let i = 0; i < banks.length; i++) {
+  const state = E.start()
+  console.log(
+    'Bulk',
+    i + 1,
+    ...[50, 100].flatMap((size) => [E.refill(state, i, size), ...samples(i, 1, banks[i], size)]),
+  )
+}

@@ -77,7 +77,7 @@ const fs = require('node:fs')
     assert.match(await page.innerText('#remaining'), /25 \/ 25 cards left/)
     await go('boxes')
     assert.match(await page.innerText('#content'), /Finish your current card/)
-    assert.ok(await page.isDisabled('#content [data-go="open-1"]'))
+    assert.ok(await page.isDisabled('#content [data-go="unlock-1"]'))
     await go('close')
     console.log('PASS drag, sound toggle, odds, export, reset, import, reload')
     await page.keyboard.press('Control+Shift+KeyD')
@@ -105,12 +105,12 @@ const fs = require('node:fs')
     await page.keyboard.press('Control+Shift+KeyD')
     await go('cash')
     await go('boxes')
-    await page.click('#content [data-go="size-50"]')
     await shot('shop')
-    assert.match(await page.innerText('#content [data-go="open-1"]'), /2 tabs\/card/)
-    await go('open-1')
+    assert.match(await page.innerText('#content [data-go="unlock-1"]'), /2 tabs\/card/)
+    await go('unlock-1')
+    await go('buy-1-50')
     assert.equal(await get('s.boxes[1].cards'), 50)
-    assert.equal(await get('s.boxes[1].spent'), 347)
+    assert.deepEqual(await get('[s.boxes[1].spent, s.boxes[1].unlockPaid]'), [247, 100])
     assert.equal(await page.locator('.strip').count(), 2)
     await page.locator('.strip').first().click()
     await page.waitForSelector('.strips[data-tabs="2"] .strip:not(.revealed)')
@@ -198,7 +198,8 @@ const fs = require('node:fs')
     assert.equal(await page.locator('.strip.revealed').count(), 1)
     assert.match(await page.innerText('#card'), /Gutter Luck/)
     await go('boxes')
-    assert.ok(await page.isDisabled('#content [data-go="open-0"]'))
+    await go('offers-0')
+    assert.ok(await page.isDisabled('#content [data-go="buy-0-25"]'))
     await go('close')
     await page.locator('.strip:not(.revealed)').click()
     await page.waitForSelector('.gutterReceipt')
@@ -247,7 +248,7 @@ const fs = require('node:fs')
       const migrated = decode(JSON.stringify(old))
       return [migrated.version, migrated.s.cash, E.remaining(migrated.s), E.remaining(migrated.s, 1)]
     })
-    assert.deepEqual(legacy, [6, 109, 7, 0])
+    assert.deepEqual(legacy, [7, 109, 7, 0])
     assert.deepEqual(
       await page.evaluate(() => {
         const old = fresh()
@@ -325,12 +326,62 @@ const fs = require('node:fs')
     await finishBox()
     await page.waitForFunction(() => s.done === 6)
     await go('toggle-press')
-    assert.deepEqual(await get('[s.i,E.remaining(s),s.boxes[s.i].spent]'), [1, 50, 347])
+    assert.deepEqual(
+      await get('[s.i,E.remaining(s),s.boxes[s.i].spent,s.boxes[s.i].unlockPaid]'),
+      [1, 50, 247, 100],
+    )
     await go('toggle-order')
     await get('s.gems=1;s.f.binder=1;s.f.starter=1;rebirth()')
     assert.deepEqual(await state(), [false, 100, true])
     assert.deepEqual(await get('[s.cash,E.remaining(s)]'), [80, 0])
     console.log('PASS runner switch, preferred size, smaller purchase, reload, v5 migration and rebirth')
+    await get('restore(fresh());s.i=s.top=2;s.cash=2870;makeCard();render()')
+    await go('boxes')
+    assert.match(await page.innerText('[data-go="unlock-3"]'), /Unlock\s*\$2,870/)
+    await go('unlock-3')
+    assert.deepEqual(
+      await get('[s.cash,s.i,s.top,E.remaining(s,3),s.boxes[3].unlockPaid]'),
+      [0, 2, 2, 0, 2870],
+    )
+    assert.deepEqual(await page.locator('.purchaseRow .price').allTextContents(), [
+      'Buy · $630',
+      'Buy · $1,197',
+      'Buy · $2,268',
+    ])
+    assert.equal(await page.locator('.purchaseRow:disabled').count(), 3)
+    await page.reload()
+    assert.deepEqual(await get('[s.cash,s.i,s.boxes[3].unlockPaid]'), [0, 2, 2870])
+    await get('s.cash=2268;render()')
+    await go('boxes')
+    await go('offers-3')
+    await go('buy-3-100')
+    assert.deepEqual(await get('[s.cash,s.i,E.remaining(s),s.boxes[3].spent]'), [0, 3, 100, 2268])
+    await page.reload()
+    assert.deepEqual(await get('[s.cash,s.i,E.remaining(s),s.boxes[3].unlockPaid]'), [0, 3, 100, 2870])
+    await get('s.gems=1;rebirth()')
+    assert.equal(await get('E.unlockFee(s,3)'), 2870)
+    assert.deepEqual(
+      await page.evaluate(() => {
+        const old = fresh()
+        old.version = 6
+        old.s.i = old.s.top = 3
+        old.s.u.sale = 2
+        old.s.boxes.forEach((b) => delete b.unlockPaid)
+        Object.assign(old.s.boxes[3], { cards: 100, count: 0, spent: 5138 })
+        const migrated = decode(JSON.stringify(old)).s
+        return [
+          migrated.cash,
+          E.remaining(migrated),
+          migrated.boxes[3].spent,
+          migrated.boxes[3].unlockPaid,
+          E.unlockFee(migrated, 3),
+        ]
+      }),
+      [80, 100, 2268, 2870, 0],
+    )
+    console.log(
+      'PASS exact unlock fee, all three prices, deferred purchase after reload, rebirth and v6 receipts',
+    )
     const campaigns = await page.evaluate(() => {
       restore(fresh())
       save.seed = 217

@@ -18,9 +18,10 @@ const Economy = (() => {
     [200, [2, 5, 12, 25, 125], [250, 125, 64, 25, 6]], // 1/10 x5
   ]
   const debt = 4e9
-  const prices = [
-    0, 230, 800, 3500, 18000, 220000, 650000, 2100000, 12500000, 36000000, 95000000, 380000000, 950000000,
-    2500000000, 5100000000,
+  // A theme unlock lasts until rebirth. Bulk savings apply only to the cards.
+  const unlockFees = [
+    0, 100, 620, 2870, 17170, 218410, 647270, 2094860, 12484610, 35914290, 94761110, 378593750, 946470590,
+    2486111110, 5070175440,
   ]
   const packs = [25, 50, 100]
   const savings = { 25: 0, 50: 5, 100: 10 }
@@ -33,7 +34,7 @@ const Economy = (() => {
     const { count, tabs } = stock(s, i)
     return { index: Math.floor(count / tabs), tabs, used: count % tabs }
   }
-  // Replacement prices per 25 cards. A new theme also has a one-time unlock fee.
+  // Prices per 25 cards, identical for the first box and replacements.
   const refills = [
     80, 130, 180, 630, 830, 1590, 2730, 5140, 15390, 85710, 238890, 1406250, 3529410, 13888890, 29824560,
   ]
@@ -103,6 +104,7 @@ const Economy = (() => {
         last: 0,
         clears: 0,
         level: 1,
+        unlockPaid: 0,
         spent: 0,
         gross: 0,
       })),
@@ -131,11 +133,24 @@ const Economy = (() => {
   const refill = (s, i = s.i, n = packOf(s, i)) =>
     Math.round((discounted(s, refills[i]) * (n / 25) * (100 - savings[n])) / 100)
   const remaining = (s, i) => stock(s, i).cards - card(s, i).index
+  // top tracks the last theme bought with cards. Paying for access alone
+  // must not advance the runner, expose a later tier or change auto-pay.
+  function unlockFee(s, i) {
+    return i <= s.top || s.boxes[i].unlockPaid ? 0 : discounted(s, unlockFees[i])
+  }
+  function unlock(s, i) {
+    if (i !== s.top + 1 || i >= rows.length) return false
+    const fee = unlockFee(s, i)
+    if (!fee || s.cash < fee) return false
+    s.cash -= fee
+    s.boxes[i].unlockPaid = fee
+    return true
+  }
+  // Total cash required to play, including any outstanding unlock.
   function price(s, i, n = packOf(s, i)) {
     if (!packs.includes(n)) return Infinity
     if (remaining(s, i)) return 0
-    const unlock = i > s.top ? discounted(s, prices[i] - refills[i]) : 0
-    return unlock + refill(s, i, n)
+    return unlockFee(s, i) + refill(s, i, n)
   }
   const levelCost = (s, i = s.i) => (s.boxes[i].level < maxLevel ? s.boxes[i].level : 0)
   function levelUp(s, i = s.i) {
@@ -215,7 +230,7 @@ const Economy = (() => {
   }
   function open(s, i, n) {
     if (!Number.isInteger(i) || i < 0 || i >= rows.length || i > s.top + 1) return false
-    if ((s.free.active || s.i !== i) && card(s).used) return false
+    if (unlockFee(s, i) || ((s.free.active || s.i !== i) && card(s).used)) return false
     n = n ?? packOf(s, i)
     if (!packs.includes(n)) return false
     const cost = price(s, i, n)
@@ -241,9 +256,14 @@ const Economy = (() => {
     if (s.free.active || remaining(s)) return false
     function buy(i) {
       const target = runnerSize(s, prefs, i)
-      if (open(s, i, target)) return true
-      if (!prefs?.smaller) return false
-      return [50, 25].some((n) => n < target && open(s, i, n))
+      // Pick an affordable size before paying anything. A failed order must
+      // leave enough cash for the runner to try the current theme instead.
+      const size = [100, 50, 25].find(
+        (n) => (n === target || (prefs?.smaller && n < target)) && s.cash >= price(s, i, n),
+      )
+      if (!size) return false
+      if (unlockFee(s, i) && !unlock(s, i)) return false
+      return open(s, i, size)
     }
     if (s.i === s.top && s.i + 1 < rows.length && buy(s.i + 1)) return true
     return buy(s.i)
@@ -417,7 +437,9 @@ const Economy = (() => {
   return {
     rows,
     debt,
-    prices,
+    unlockFees,
+    unlockFee,
+    unlock,
     refills,
     refill,
     remaining,

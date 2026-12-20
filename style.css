@@ -1414,6 +1414,44 @@ dialog::backdrop {
 }
 .boxRow .price {
   font-size: 14px;
+  min-width: 85px;
+  flex-direction: column;
+  gap: 1px;
+}
+.boxRow .price small {
+  font-size: 12px;
+  font-weight: 600;
+}
+.boxRow .inStock,
+.feePaid {
+  color: var(--green);
+  background: #e6efd9;
+  border-color: #bdcfa9;
+}
+.boxRow:enabled:hover .inStock {
+  background: #d4e9ba;
+}
+.feePaid {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-weight: 700;
+  padding: 10px;
+  border-radius: 12px;
+}
+.feePaid .tile {
+  width: 40px;
+  height: 40px;
+}
+.purchaseRow {
+  min-height: 68px;
+  padding: 12px 0;
+}
+.purchaseRow .price {
+  font-size: 15px;
+}
+.purchaseRow + .levelLink {
+  margin-top: 18px;
 }
 .amountLabel {
   display: block;

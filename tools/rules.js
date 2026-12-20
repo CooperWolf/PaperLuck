@@ -116,6 +116,7 @@ assert.ok(E.open(s, 0))
 assert.equal(s.cash, 0)
 E.draw(s, won)
 s.cash = E.price(s, 1)
+assert.ok(E.unlock(s, 1))
 assert.equal(E.remaining(s), 25)
 assert.equal(E.open(s, 1), false)
 E.draw(s, miss)
@@ -197,6 +198,7 @@ assert.ok(E.draw(s, miss).win > 0)
 E.draw(s, miss)
 assert.equal(E.open(s, 1), false)
 s.cash = E.price(s, 1)
+assert.ok(E.unlock(s, 1))
 assert.equal(E.open(s, 1), true)
 assert.equal(s.cash, 0)
 assert.equal(E.open(s, 3), false)
@@ -250,6 +252,7 @@ for (let i = 0; i < 15; i++)
     assert.equal(E.refill(s, i, n), Math.round((((standard * n) / 25) * (100 - E.savings[n])) / 100))
     s.cash = price
     assert.equal(E.open(s, i, 27), false)
+    if (i) assert.ok(E.unlock(s, i))
     assert.ok(E.open(s, i, n))
     assert.equal(s.cash, 0)
     const pullCount = n * E.tabsPerCard[i]
@@ -348,3 +351,65 @@ for (const i of [0, 1, 3]) {
   }
 }
 console.log('PASS tray widths, card boundaries, instant-open speed and throughput')
+
+// One fee grants access without consuming a card or moving the player.
+const first25 = [
+  80, 230, 800, 3500, 18000, 220000, 650000, 2100000, 12500000, 36000000, 95000000, 380000000, 950000000,
+  2500000000, 5100000000,
+]
+for (const [i, total] of first25.entries()) {
+  for (let sale = 0; sale <= E.costs.sale.length; sale++) {
+    const wholesale = (x) => Math.ceil((x * (100 - 7 * sale)) / 100)
+    const fee = wholesale(total - E.refills[i])
+    for (const [size, percent] of [
+      [25, 100],
+      [50, 95],
+      [100, 90],
+    ]) {
+      s = E.start()
+      s.i = s.top = Math.max(0, i - 1)
+      s.u.sale = sale
+      const price = Math.round((wholesale(E.refills[i]) * (size / 25) * percent) / 100)
+      assert.equal(E.price(s, i, size), fee + price)
+      if (i) {
+        s.cash = fee + price
+        assert.equal(E.open(s, i, size), false)
+        s.cash = fee - 1
+        assert.equal(E.unlock(s, i), false)
+        s.cash = fee
+        assert.ok(E.unlock(s, i))
+        assert.deepEqual(
+          [s.cash, s.i, s.top, E.remaining(s, i), s.boxes[i].unlockPaid],
+          [0, i - 1, i - 1, 0, fee],
+        )
+        s.cash = 1e10
+        assert.equal(E.unlock(s, i), false)
+        assert.equal(E.unlock(s, i + 1), false)
+        assert.equal(s.cash, 1e10)
+      }
+      s.cash = price - 1
+      assert.equal(E.open(s, i, size), false)
+      s.cash = price
+      assert.ok(E.open(s, i, size))
+      assert.deepEqual([s.cash, s.top, E.remaining(s), s.boxes[i].spent], [0, i, size, price])
+      s.boxes[i].count = E.capacity(s.boxes[i])
+      assert.equal(E.price(s, i, size), price)
+    }
+  }
+}
+s = E.start()
+s.i = s.top = 2
+s.cash = 2870
+assert.deepEqual(
+  E.packs.map((size) => E.refill(s, 3, size)),
+  [630, 1197, 2268],
+)
+assert.ok(E.unlock(s, 3))
+s.cash = 2268
+assert.ok(E.restock(s, { size: 100 }))
+assert.deepEqual([s.i, s.cash, E.remaining(s), s.boxes[3].spent], [3, 0, 100, 2268])
+s = E.start()
+s.cash = 229
+assert.ok(E.restock(s))
+assert.deepEqual([s.i, s.cash, s.boxes[1].unlockPaid], [0, 149, 0])
+console.log('PASS fee-only unlocks, separate box purchases at all Wholesale ranks and prepaid runner orders')
